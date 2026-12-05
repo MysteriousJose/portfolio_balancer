@@ -21,11 +21,30 @@ def _write(tmp_path: Path, raw: object) -> Path:
 
 
 def test_placeholder_config_loads():
+    """The shipped portfolio.yaml must load faithfully.
+
+    Contract (format-agnostic): whatever the file declares — fixed
+    contribution OR percent_of_income + income — load_config() must
+    reproduce it exactly. Works no matter which form the file uses.
+    """
+    raw = yaml.safe_load(PLACEHOLDER_CONFIG.read_text())["portfolio"]
     config = load_config(PLACEHOLDER_CONFIG)
-    assert config.targets == {"VTI": 70.0, "VXUS": 30.0}
-    assert config.drift_threshold_points == 3.0
-    assert config.contribution.percent_of_income == 25.0
-    assert config.contribution.income == 400.0
+
+    assert config.targets == {k: float(v) for k, v in raw["targets"].items()}
+    assert config.drift_threshold_points == float(
+        raw.get("drift_threshold_points", 3)
+    )
+
+    if "contribution" in raw:
+        assert config.contribution.amount == float(raw["contribution"])
+        assert config.contribution.percent_of_income is None
+        assert config.contribution.income is None
+    else:
+        assert config.contribution.amount is None
+        assert config.contribution.percent_of_income == float(
+            raw["percent_of_income"]
+        )
+        assert config.contribution.income == float(raw["income"])
 
 
 def test_threshold_defaults_to_three_when_omitted(tmp_path):
