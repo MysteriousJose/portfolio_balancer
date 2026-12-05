@@ -7,13 +7,16 @@ in a manual YAML file you update after each trade.
 
 ## Status
 
-**Early development.** Only `pb check` works today — it loads and validates your
-`portfolio.yaml` and prints the config summary. Everything else is planned, not built.
+**Early development.** `pb check` works end-to-end: it loads and validates your
+`portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that
+keeps the command working through network hiccups), and prints the config summary
+plus a price table with as-of timestamps. `pb plan` and notifications are planned,
+not built.
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Scaffold: config load + validation, `pb check` | ✅ done |
-| M1 | Prices: yfinance quotes with a local JSON cache | planned |
+| M1 | Prices: yfinance quotes with a local JSON cache | ✅ done |
 | M2 | Drift math: weights + absolute drift per asset (test-first) | planned |
 | M3 | Rebalance planner: `pb plan` two-line contribution guidance | planned |
 | M4 | ntfy push: `--notify` flag + `pb send-test-alert` | planned |
@@ -101,7 +104,26 @@ Targets:
   VXUS: 30%
 Drift threshold: 3 points
 Contribution default: 25% of $400.00 income
+Prices:
+  VTI: $359.90 (as of 2026-12-05 15:21 UTC)
+  VXUS: $80.53 (as of 2026-12-05 15:21 UTC)
 ```
+
+Prices come from Yahoo Finance (via yfinance). Every successful run refreshes a small
+JSON cache (`~/.cache/portfolio_balancer/prices.json`) recording each ticker's last
+known price and the UTC timestamp it was observed. If a fetch fails, the cached price
+is used instead and explicitly marked `stale`:
+
+```sh
+Prices:
+  VTI: $359.90 (as of 2026-12-05 15:21 UTC)
+  VXUS: $80.53 (stale, cached from 2026-12-04 21:07 UTC)
+```
+
+Per-ticker fetch failures print a `warning:` line to stderr explaining the fallback.
+A ticker with neither a fresh nor a cached price is a hard error (exit code 1) —
+the tool never invents a price. See [docs/prices.md](docs/prices.md) for the cache
+format and failure-mode details.
 
 Load a config file other than `./portfolio.yaml` with `--config`, which works either
 before or after the subcommand:
@@ -113,11 +135,17 @@ pb check --config ~/my-portfolio.yaml
 
 Exit codes:
 
-- `0` — config loaded and validated successfully
-- `1` — config error (missing file, invalid YAML, failed validation); the reason is
-  printed to stderr
+- `0` — config loaded and every ticker resolved a price (fresh or cached)
+- `1` — config error (missing file, invalid YAML, failed validation) **or** a price
+  error (some ticker has neither a fresh nor a cached price); the reason is printed
+  to stderr
+
+Full CLI reference: [docs/cli.md](docs/cli.md).
 
 ## Roadmap / design notes
+
+Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
+[development](docs/development.md).
 
 The plan (see `PLAN.md` for the full version) settles on:
 
