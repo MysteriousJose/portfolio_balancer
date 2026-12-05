@@ -5,6 +5,7 @@ description = "Tracks a target asset allocation and plans contribution-based reb
 requires-python = ">=3.11"
 dependencies = [
     "pyyaml>=6.0",
+    "yfinance>=1.8.0",
 ]
 
 [project.scripts]
