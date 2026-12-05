@@ -148,6 +148,26 @@ def test_completely_empty_portfolio_deploys_by_target_weights():
     _assert_sums_to(2_000.0, plan.rebalance_buys)
 
 
+def test_multi_overweight_restore_may_flip_targets_and_reports_not_restored():
+    # Regression: with two overweights at inconsistent ratios, buying the
+    # single underweight restores the total but not the weights — BND flips
+    # below target post-buy. targets_restored must reflect the measured
+    # outcome (False here), never a hardcoded True.
+    # VTI 0.68 sh = $68 (53.1% vs target 34, over), BND 0.60 sh = $60
+    # (46.9% vs 33, over), GSC $0 (under). Required buy into GSC only:
+    # X = 0.33*128/0.67 = $63.04. Post-buy total $191.04:
+    # VTI 35.6% (+1.6 over), BND 31.4% (flipped under), GSC 33.0%.
+    targets = {"VTI": 34.0, "BND": 33.0, "GSC": 33.0}
+    prices = {"VTI": 100.0, "BND": 100.0, "GSC": 100.0}
+    plan = make_plan(100.0, targets, {"VTI": 0.68, "BND": 0.60}, prices)
+    assert plan.targets_restored is False
+    assert _by_ticker(plan.rebalance_buys) == {"GSC": 63.04}
+    residual = {a.ticker: a.drift_points for a in plan.residual_drift}
+    assert residual["VTI"] == pytest.approx(68.0 / 191.04 * 100.0 - 34.0, abs=1e-6)
+    assert residual["BND"] == pytest.approx(60.0 / 191.04 * 100.0 - 33.0, abs=1e-6)
+    assert residual["BND"] < 0  # was overweight pre-buy, flipped under
+
+
 def test_zero_contribution_deploys_nothing():
     plan = make_plan(0.0, TARGETS_70_30, {"VTI": 72, "VXUS": 28}, PRICE_100)
     assert plan.deployed == pytest.approx(0.0)

@@ -29,6 +29,11 @@ from .drift import AssetDrift, compute_drift, compute_drift_from_values
 # is an underweight); the shortfall path is used instead.
 _ALL_UNDERWEIGHT_EPSILON = 1e-9
 
+# A post-contribution portfolio within this many drift points of the
+# targets counts as restored; the same threshold the CLI uses to decide
+# whether to print the residual-drift line.
+_RESTORED_EPSILON_POINTS = 0.05
+
 
 @dataclass(frozen=True)
 class Allocation:
@@ -46,7 +51,12 @@ class RebalancePlan:
       portfolio is on target or the contribution is zero).
     - ``remainder``: dollars invested pro-rata to targets; empty when the
       contribution is exhausted by the re-balance buys.
-    - ``targets_restored``: True when the buys fully restored targets.
+    - ``targets_restored``: True when every asset is within
+      ``_RESTORED_EPSILON_POINTS`` of its target after the whole
+      contribution. Buying into underweights alone only raises the
+      portfolio total, so with two or more overweights at inconsistent
+      ratios the restores may not be exact — the flag reports the
+      actual outcome, never an assumption.
     - ``residual_drift``: per-target drift after the whole contribution.
     """
 
@@ -99,6 +109,9 @@ def make_plan(
 
     if contribution >= required:
         # Buy exactly what restores the targets, then split the surplus.
+        # With multiple overweights at inconsistent ratios, this one-pass
+        # buy can overshoot or flip an overweight, so the flag is derived
+        # from the measured outcome, not assumed.
         post_total = total + required
         exact_buys = {
             a.ticker: a.target_percent / 100.0 * post_total - values.get(a.ticker, 0.0)
@@ -110,12 +123,16 @@ def make_plan(
             ticker: value + bought.get(ticker, 0.0)
             for ticker, value in _all_values(targets, values).items()
         }
+        residual = compute_drift_from_values(targets, new_values, cash)
         return RebalancePlan(
             contribution,
             buys,
             _pro_rata(contribution - required, targets),
-            True,
-            compute_drift_from_values(targets, new_values, cash).assets,
+            all(
+                asset.absolute_drift_points < _RESTORED_EPSILON_POINTS
+                for asset in residual.assets
+            ),
+            residual.assets,
         )
 
     # Shortfall: all of the contribution goes to the underweights. When the

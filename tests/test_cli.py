@@ -392,6 +392,36 @@ class TestPlanCommand:
         assert "$1,400.00 of this paycheck goes to VTI" in out
         assert "$600.00 of this paycheck goes to VXUS" in out
 
+    def test_plan_multi_overweight_restore_reports_residual_not_back_at(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        # Regression (P1): two overweights at inconsistent ratios. The
+        # restore buy into the single underweight raises the total but
+        # flips BND below target, so the CLI must not claim "back at
+        # 34/33/33" — it must print the honest residual-drift line.
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "BND": 100.0, "GSC": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 34, "BND": 33, "GSC": 33},
+                    "contribution": 100,
+                    "positions": {"VTI": 0.68, "BND": 0.6},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "$63.04 of this paycheck goes to GSC" in out
+        assert "back at" not in out
+        assert "VTI still 1.6 pts over" in out
+        assert "BND 1.6 pts under" in out
+
     def test_plan_rejects_negative_income(self, capsys, stubbed_prices, tmp_path):
         configure, _ = stubbed_prices
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
