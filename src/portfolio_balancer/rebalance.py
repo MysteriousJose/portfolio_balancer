@@ -30,9 +30,9 @@ from .drift import AssetDrift, compute_drift, compute_drift_from_values
 _ALL_UNDERWEIGHT_EPSILON = 1e-9
 
 # A post-contribution portfolio within this many drift points of the
-# targets counts as restored; the same threshold the CLI uses to decide
-# whether to print the residual-drift line.
-_RESTORED_EPSILON_POINTS = 0.05
+# targets counts as restored; the CLI also uses this threshold to decide
+# which residual-drift lines to print.
+RESTORED_EPSILON_POINTS = 0.05
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ class RebalancePlan:
     - ``remainder``: dollars invested pro-rata to targets; empty when the
       contribution is exhausted by the re-balance buys.
     - ``targets_restored``: True when every asset is within
-      ``_RESTORED_EPSILON_POINTS`` of its target after the whole
+      ``RESTORED_EPSILON_POINTS`` of its target after the whole
       contribution. Buying into underweights alone only raises the
       portfolio total, so with two or more overweights at inconsistent
       ratios the restores may not be exact — the flag reports the
@@ -118,18 +118,14 @@ def make_plan(
             for a in underweights
         }
         buys = _pro_rata(required, exact_buys)
-        bought = {a.ticker: a.dollars for a in buys}
-        new_values = {
-            ticker: value + bought.get(ticker, 0.0)
-            for ticker, value in _all_values(targets, values).items()
-        }
+        new_values = _post_buy_values(targets, values, buys)
         residual = compute_drift_from_values(targets, new_values, cash)
         return RebalancePlan(
             contribution,
             buys,
             _pro_rata(contribution - required, targets),
             all(
-                asset.absolute_drift_points < _RESTORED_EPSILON_POINTS
+                asset.absolute_drift_points < RESTORED_EPSILON_POINTS
                 for asset in residual.assets
             ),
             residual.assets,
@@ -140,11 +136,7 @@ def make_plan(
     # weights instead (consistent with the all-cash case, where shortfalls
     # are proportional to targets anyway).
     buys = _pro_rata(contribution, shortfalls if total > 0 else targets)
-    bought = {a.ticker: a.dollars for a in buys}
-    new_values = {
-        ticker: value + bought.get(ticker, 0.0)
-        for ticker, value in _all_values(targets, values).items()
-    }
+    new_values = _post_buy_values(targets, values, buys)
     return RebalancePlan(
         contribution,
         buys,
@@ -195,6 +187,19 @@ def _all_values(
 ) -> dict[str, float]:
     """Per-target dollar values, zero for targets with no position."""
     return {ticker: values.get(ticker, 0.0) for ticker in targets}
+
+
+def _post_buy_values(
+    targets: Mapping[str, float],
+    values: Mapping[str, float],
+    buys: tuple[Allocation, ...],
+) -> dict[str, float]:
+    """Per-target dollar values after buying *buys* into the underweights."""
+    bought = {allocation.ticker: allocation.dollars for allocation in buys}
+    return {
+        ticker: value + bought.get(ticker, 0.0)
+        for ticker, value in _all_values(targets, values).items()
+    }
 
 
 def _pro_rata(total: float, weights: Mapping[str, float]) -> tuple[Allocation, ...]:

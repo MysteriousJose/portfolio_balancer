@@ -9,7 +9,12 @@ from pathlib import Path
 from .config import ConfigError, load_config
 from .drift import DriftReport, compute_drift
 from .prices import fetch_prices_best_effort
-from .rebalance import RebalancePlan, make_plan, resolve_contribution
+from .rebalance import (
+    RESTORED_EPSILON_POINTS,
+    RebalancePlan,
+    make_plan,
+    resolve_contribution,
+)
 from .state import (
     DEFAULT_CACHE_PATH,
     CacheError,
@@ -145,7 +150,11 @@ def _print_drift(report: DriftReport, threshold_points: float) -> None:
     print(f"  Cash: {report.cash_percent:.1f}% of portfolio")
 
 
-def _print_guidance(plan: RebalancePlan, prices: dict[str, float], targets: dict[str, float]) -> None:
+def _print_guidance(
+    plan: RebalancePlan,
+    prices: dict[str, float],
+    targets: dict[str, float],
+) -> None:
     """Print the plan as dollars first, with approximate share counts."""
     split = "/".join(f"{weight:g}" for weight in targets.values())
 
@@ -176,7 +185,7 @@ def _print_guidance(plan: RebalancePlan, prices: dict[str, float], targets: dict
     if not plan.targets_restored:
         residual_parts = []
         for asset in plan.residual_drift:
-            if asset.absolute_drift_points < 0.05:
+            if asset.absolute_drift_points < RESTORED_EPSILON_POINTS:
                 continue
             direction = "over" if asset.drift_points > 0 else "under"
             word = "still " if direction == "over" else ""
@@ -190,7 +199,7 @@ def _print_guidance(plan: RebalancePlan, prices: dict[str, float], targets: dict
 def _share_suffix(ticker: str, dollars: float, prices: dict[str, float]) -> str:
     """Approximate share count in parens, or empty when the price is unknown."""
     price = prices.get(ticker)
-    if not price or price <= 0:
+    if price is None or price <= 0:
         return ""
     return f" (~{dollars / price:.1f} sh)"
 
