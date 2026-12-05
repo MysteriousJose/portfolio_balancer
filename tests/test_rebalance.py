@@ -136,6 +136,18 @@ def test_all_cash_portfolio_allocates_pro_rata_to_shortfalls():
     assert residual["VTI"] == pytest.approx(1400.0 / 12_000.0 * 100.0 - 70.0, abs=1e-6)
 
 
+def test_completely_empty_portfolio_deploys_by_target_weights():
+    # No positions and no cash: every shortfall is $0, so the shortfall
+    # split must fall back to target weights — the whole paycheck is
+    # deployed, never "Nothing to deploy.".
+    plan = make_plan(2_000.0, TARGETS_70_30, {}, {}, cash=0.0)
+    assert plan.deployed == pytest.approx(2_000.0)
+    assert _by_ticker(plan.rebalance_buys) == {"VTI": 1_400.0, "VXUS": 600.0}
+    assert plan.remainder == ()
+    assert plan.targets_restored is False
+    _assert_sums_to(2_000.0, plan.rebalance_buys)
+
+
 def test_zero_contribution_deploys_nothing():
     plan = make_plan(0.0, TARGETS_70_30, {"VTI": 72, "VXUS": 28}, PRICE_100)
     assert plan.deployed == pytest.approx(0.0)

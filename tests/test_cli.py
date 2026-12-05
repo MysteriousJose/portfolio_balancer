@@ -367,6 +367,31 @@ class TestPlanCommand:
         assert "$1,400.00 of this paycheck goes to VTI" in out
         assert "$600.00 of this paycheck goes to VXUS" in out
 
+    def test_plan_empty_portfolio_deploys_whole_paycheck(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "contribution": 2000,
+                    "positions": {},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # No positions and no cash: every shortfall is $0, so the plan
+        # must split by target weights — never "Nothing to deploy.".
+        assert "Nothing to deploy." not in out
+        assert "$1,400.00 of this paycheck goes to VTI" in out
+        assert "$600.00 of this paycheck goes to VXUS" in out
+
     def test_plan_rejects_negative_income(self, capsys, stubbed_prices, tmp_path):
         configure, _ = stubbed_prices
         configure({"VTI": 100.0, "VXUS": 100.0}, {})

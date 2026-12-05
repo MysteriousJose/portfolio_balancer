@@ -118,8 +118,11 @@ def make_plan(
             compute_drift_from_values(targets, new_values, cash).assets,
         )
 
-    # Shortfall: all of the contribution goes to the underweights.
-    buys = _pro_rata(contribution, shortfalls)
+    # Shortfall: all of the contribution goes to the underweights. When the
+    # portfolio is completely empty every shortfall is $0, so split by target
+    # weights instead (consistent with the all-cash case, where shortfalls
+    # are proportional to targets anyway).
+    buys = _pro_rata(contribution, shortfalls if total > 0 else targets)
     bought = {a.ticker: a.dollars for a in buys}
     new_values = {
         ticker: value + bought.get(ticker, 0.0)
