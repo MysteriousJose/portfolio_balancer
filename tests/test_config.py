@@ -24,7 +24,8 @@ def test_placeholder_config_loads():
     config = load_config(PLACEHOLDER_CONFIG)
     assert config.targets == {"VTI": 70.0, "VXUS": 30.0}
     assert config.drift_threshold_points == 3.0
-    assert config.contribution.amount == 500.0
+    assert config.contribution.percent_of_income == 25.0
+    assert config.contribution.income == 400.0
 
 
 def test_threshold_defaults_to_three_when_omitted(tmp_path):
