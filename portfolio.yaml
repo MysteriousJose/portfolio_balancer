@@ -14,4 +14,6 @@ portfolio:
   # Default contribution to deploy each time you rebalance.
   # Either a fixed dollar amount ("contribution") OR
   # "percent_of_income" combined with an "income" amount; not both.
-  contribution: 500
+  percent_of_income: 25
+  income: 400
+  # contribution: 1000
