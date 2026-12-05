@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,8 @@ class PortfolioConfig:
     targets: dict[str, float]
     drift_threshold_points: float
     contribution: Contribution
+    positions: dict[str, float]
+    cash: float
 
 
 def load_config(path: str | Path) -> PortfolioConfig:
@@ -81,7 +84,8 @@ def _validate(path: Path, raw: Any) -> PortfolioConfig:
     targets = _validate_targets(path, section.get("targets"))
     threshold = _validate_threshold(path, section.get("drift_threshold_points"))
     contribution = _validate_contribution(path, section)
-    return PortfolioConfig(targets, threshold, contribution)
+    positions, cash = _validate_holdings(path, section, targets)
+    return PortfolioConfig(targets, threshold, contribution, positions, cash)
 
 
 def _checked_number(path: Path, field: str, value: Any, *, positive: bool) -> float:
@@ -97,6 +101,44 @@ def _checked_number(path: Path, field: str, value: Any, *, positive: bool) -> fl
         rule = "a positive number" if positive else "a non-negative number"
         raise ConfigError(f"{path}: {field} must be {rule}, got {value}")
     return float(value)
+
+
+def _validate_holdings(
+    path: Path, section: dict[str, Any], targets: Mapping[str, float]
+) -> tuple[dict[str, float], float]:
+    """Validate the optional positions/holdings and cash entries.
+
+    'holdings' is accepted as an alias for 'positions'; both together are
+    rejected. Absent holdings default to an empty portfolio with no cash.
+    """
+    has_positions = "positions" in section
+    has_holdings = "holdings" in section
+    if has_positions and has_holdings:
+        raise ConfigError(
+            f"{path}: 'positions' and 'holdings' are mutually exclusive; "
+            "'holdings' is an alias for 'positions'"
+        )
+
+    raw_positions = section.get("positions", section.get("holdings"))
+    positions: dict[str, float] = {}
+    if raw_positions is not None:
+        if not isinstance(raw_positions, dict):
+            raise ConfigError(f"{path}: 'positions' must be a mapping of TICKER: shares")
+        for ticker, shares in raw_positions.items():
+            ticker = str(ticker)
+            if ticker not in targets:
+                raise ConfigError(
+                    f"{path}: position ticker '{ticker}' is not a target ticker"
+                )
+            positions[ticker] = _checked_number(
+                path, f"shares for '{ticker}'", shares, positive=False
+            )
+
+    cash = 0.0
+    if "cash" in section:
+        cash = _checked_number(path, "'cash'", section["cash"], positive=False)
+
+    return positions, cash
 
 
 def _validate_targets(path: Path, raw: Any) -> dict[str, float]:

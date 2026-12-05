@@ -216,6 +216,68 @@ def test_income_without_percent_of_income(tmp_path):
         load_config(_write(tmp_path, {"portfolio": {"targets": {"VTI": 100}, "income": 2000}}))
 
 
+class TestHoldings:
+    """Validation of the optional positions/cash holdings section."""
+
+    def _load(self, tmp_path, holdings_section):
+        raw = {"portfolio": {"targets": {"VTI": 70, "VXUS": 30}, "contribution": 1}}
+        raw["portfolio"].update(holdings_section)
+        return load_config(_write(tmp_path, raw))
+
+    def test_positions_and_cash_load(self, tmp_path):
+        config = self._load(tmp_path, {"positions": {"VTI": 12.5, "VXUS": 3}, "cash": 2_500})
+        assert config.positions == {"VTI": 12.5, "VXUS": 3.0}
+        assert config.cash == 2_500.0
+
+    def test_holdings_key_is_accepted_as_alias(self, tmp_path):
+        config = self._load(tmp_path, {"holdings": {"VTI": 4}, "cash": 10})
+        assert config.positions == {"VTI": 4.0}
+        assert config.cash == 10.0
+
+    def test_positions_and_holdings_together_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="mutually exclusive"):
+            self._load(tmp_path, {"positions": {"VTI": 1}, "holdings": {"VTI": 1}})
+
+    def test_missing_holdings_section_defaults_to_empty(self, tmp_path):
+        config = self._load(tmp_path, {})
+        assert config.positions == {}
+        assert config.cash == 0.0
+
+    def test_negative_shares_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="shares for 'VTI' must be a non-negative"):
+            self._load(tmp_path, {"positions": {"VTI": -5}})
+
+    def test_non_numeric_shares_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="shares for 'VTI' must be a number"):
+            self._load(tmp_path, {"positions": {"VTI": "ten"}})
+
+    def test_unknown_position_ticker_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="SPY.*not a target"):
+            self._load(tmp_path, {"positions": {"SPY": 5}})
+
+    def test_non_mapping_positions_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'positions' must be a mapping"):
+            self._load(tmp_path, {"positions": ["VTI"]})
+
+    def test_negative_cash_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'cash' must be a non-negative"):
+            self._load(tmp_path, {"cash": -100})
+
+    def test_non_numeric_cash_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'cash' must be a number"):
+            self._load(tmp_path, {"cash": "lots"})
+
+    def test_placeholder_config_declares_valid_holdings(self):
+        """The shipped portfolio.yaml must carry positions consistent with targets."""
+        raw = yaml.safe_load(PLACEHOLDER_CONFIG.read_text())["portfolio"]
+        config = load_config(PLACEHOLDER_CONFIG)
+        positions = raw.get("positions", raw.get("holdings", {})) or {}
+        assert config.positions == {k: float(v) for k, v in positions.items()}
+        assert config.cash == float(raw.get("cash", 0))
+        for ticker in config.positions:
+            assert ticker in config.targets
+
+
 def test_invalid_threshold(tmp_path):
     with pytest.raises(ConfigError, match="'drift_threshold_points' must be a positive number"):
         load_config(

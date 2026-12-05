@@ -7,7 +7,9 @@ import sys
 from pathlib import Path
 
 from .config import ConfigError, load_config
+from .drift import DriftReport, compute_drift
 from .prices import fetch_prices_best_effort
+from .rebalance import RebalancePlan, make_plan, resolve_contribution
 from .state import (
     DEFAULT_CACHE_PATH,
     CacheError,
@@ -49,14 +51,24 @@ def main(argv: list[str] | None = None) -> int:
         parents=[common],
         help="Load the config and print a summary of your targets.",
     )
-    # M1+ subcommands (plan, send-test-alert) attach to `subparsers` and
-    # dispatch on `args.command`.
+    plan_parser = subparsers.add_parser(
+        "plan",
+        parents=[common],
+        help="Plan how to deploy this paycheck's contribution.",
+    )
+    plan_parser.add_argument(
+        "--income",
+        type=float,
+        default=None,
+        help="Override the income base for a percent_of_income contribution.",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
 
-    # `check` is the only subcommand so far; M1+ commands dispatch here.
-    return _cmd_check(config_path)
+    if args.command == "check":
+        return _cmd_check(config_path)
+    return _cmd_plan(config_path, args.income)
 
 
 def _cmd_check(config_path: Path) -> int:
@@ -72,14 +84,123 @@ def _cmd_check(config_path: Path) -> int:
         print(f"  {ticker}: {weight:g}%")
     print(f"Drift threshold: {config.drift_threshold_points:g} points")
     print(f"Contribution default: {config.contribution.describe()}")
-    return _print_price_table(list(config.targets))
+    prices = _print_price_table(list(config.targets))
+    if prices is None:
+        return 1
+
+    report = compute_drift(config.targets, config.positions, prices, config.cash)
+    _print_drift(report, config.drift_threshold_points)
+    return 0
 
 
-def _print_price_table(tickers: list[str]) -> int:
+def _cmd_plan(config_path: Path, income: float | None) -> int:
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    try:
+        amount, description = resolve_contribution(
+            income_override=income,
+            fixed_amount=config.contribution.amount,
+            percent_of_income=config.contribution.percent_of_income,
+            default_income=config.contribution.income,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Config: {config_path}")
+    print(f"Deploying ${amount:,.2f} ({description})")
+
+    prices = _print_price_table(list(config.targets))
+    if prices is None:
+        return 1
+
+    try:
+        report = compute_drift(config.targets, config.positions, prices, config.cash)
+        plan = make_plan(
+            amount, config.targets, config.positions, prices, config.cash
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    _print_drift(report, config.drift_threshold_points)
+    _print_guidance(plan, prices, config.targets)
+    return 0
+
+
+def _print_drift(report: DriftReport, threshold_points: float) -> None:
+    """One drift line per target, then the cash share."""
+    print("Drift:")
+    for asset in report.assets:
+        status = "ALERT" if asset.absolute_drift_points >= threshold_points else "OK"
+        print(
+            f"  {asset.ticker} {asset.weight_percent:.1f}% "
+            f"(target {asset.target_percent:g}%, "
+            f"drift {asset.absolute_drift_points:.1f} pts \u2014 {status})"
+        )
+    print(f"  Cash: {report.cash_percent:.1f}% of portfolio")
+
+
+def _print_guidance(plan: RebalancePlan, prices: dict[str, float], targets: dict[str, float]) -> None:
+    """Print the plan as dollars first, with approximate share counts."""
+    split = "/".join(f"{weight:g}" for weight in targets.values())
+
+    if not plan.rebalance_buys and not plan.remainder:
+        print("Nothing to deploy.")
+        return
+
+    for buy in plan.rebalance_buys:
+        restored = f" → portfolio back at {split}." if plan.targets_restored else ""
+        print(
+            f"${buy.dollars:,.2f} of this paycheck goes to {buy.ticker}"
+            f"{restored}"
+            f"{_share_suffix(buy.ticker, buy.dollars, prices)}"
+        )
+
+    if plan.remainder:
+        remainder_total = sum(allocation.dollars for allocation in plan.remainder)
+        parts = ", ".join(
+            f"{allocation.ticker} ${allocation.dollars:,.2f}"
+            f"{_share_suffix(allocation.ticker, allocation.dollars, prices)}"
+            for allocation in plan.remainder
+        )
+        print(
+            f"Remaining ${remainder_total:,.2f}: invest pro-rata ({parts}) "
+            "to maintain the split."
+        )
+
+    if not plan.targets_restored:
+        residual_parts = []
+        for asset in plan.residual_drift:
+            if asset.absolute_drift_points < 0.05:
+                continue
+            direction = "over" if asset.drift_points > 0 else "under"
+            word = "still " if direction == "over" else ""
+            residual_parts.append(
+                f"{asset.ticker} {word}{asset.absolute_drift_points:.1f} pts {direction}"
+            )
+        if residual_parts:
+            print("After this contribution: " + ", ".join(residual_parts) + ".")
+
+
+def _share_suffix(ticker: str, dollars: float, prices: dict[str, float]) -> str:
+    """Approximate share count in parens, or empty when the price is unknown."""
+    price = prices.get(ticker)
+    if not price or price <= 0:
+        return ""
+    return f" (~{dollars / price:.1f} sh)"
+
+
+def _print_price_table(tickers: list[str]) -> dict[str, float] | None:
     """Print one price line per ticker; fall back to cache on fetch failure.
 
-    Returns 0 when every ticker resolved (fresh or cached), 1 when any
-    ticker has neither a fresh nor a cached price.
+    Returns the resolved ticker -> price mapping when every ticker resolved
+    (fresh or cached), or None when any ticker has neither a fresh nor a
+    cached price.
     """
     fresh_prices, failures = fetch_prices_best_effort(tickers)
 
@@ -113,7 +234,7 @@ def _print_price_table(tickers: list[str]) -> int:
         resolved = resolve_prices(tickers, fresh_entries, cache)
     except PriceUnavailableError as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return 1
+        return None
 
     print("Prices:")
     for entry in resolved:
@@ -125,7 +246,7 @@ def _print_price_table(tickers: list[str]) -> int:
         else:
             print(f"  {entry.ticker}: ${entry.price:,.2f} (as of {format_as_of(entry.as_of)})")
 
-    return 0
+    return {entry.ticker: entry.price for entry in resolved}
 
 
 if __name__ == "__main__":

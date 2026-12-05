@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
@@ -39,6 +40,24 @@ def stubbed_prices(monkeypatch, tmp_path):
 
 def _write_cache(path: Path, entries: dict[str, float]) -> None:
     update_cache(entries, path, as_of=STALE_AS_OF)
+
+
+def _write_config(tmp_path: Path, raw: dict) -> str:
+    path = tmp_path / "portfolio.yaml"
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return str(path)
+
+
+def _holdings_config(**overrides) -> dict:
+    section = {
+        "targets": {"VTI": 70, "VXUS": 30},
+        "drift_threshold_points": 3,
+        "contribution": 500,
+        "positions": {"VTI": 72, "VXUS": 28},
+        "cash": 0,
+    }
+    section.update(overrides)
+    return {"portfolio": section}
 
 
 def test_check_with_config_before_subcommand(capsys, stubbed_prices):
@@ -150,3 +169,220 @@ def test_check_survives_cache_write_failure(capsys, stubbed_prices, tmp_path, mo
     assert exit_code == 0
     assert "VTI: $359.90 (as of" in captured.out
     assert "warning" in captured.err
+
+
+class TestCheckDriftLines:
+    """`pb check` prints one drift line per target after the price table."""
+
+    def test_drift_lines_below_threshold_are_ok(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # VTI 72 sh * $100 = $7,200 of $10,000 => 72% weight.
+        assert "VTI 72.0% (target 70%, drift 2.0 pts — OK)" in out
+        assert "VXUS 28.0% (target 30%, drift 2.0 pts — OK)" in out
+        assert "Cash: 0.0% of portfolio" in out
+
+    def test_drift_at_threshold_is_alert(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={"VTI": 65, "VXUS": 35})
+        )
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "VTI 65.0% (target 70%, drift 5.0 pts — ALERT)" in out
+        assert "VXUS 35.0% (target 30%, drift 5.0 pts — ALERT)" in out
+
+    def test_cash_share_is_shown(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={"VTI": 60, "VXUS": 30}, cash=1_000)
+        )
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "Cash: 10.0% of portfolio" in out
+
+    def test_check_without_positions_prints_underweight_drift(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={}, cash=0)
+        )
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "VTI 0.0% (target 70%, drift 70.0 pts — ALERT)" in out
+        assert "VXUS 0.0% (target 30%, drift 30.0 pts — ALERT)" in out
+
+
+class TestPlanCommand:
+    """`pb plan` prints contribution resolution plus the guidance lines."""
+
+    def test_plan_prints_rebalance_and_remainder_lines(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "percent_of_income": 25,
+                    "income": 400,
+                    "positions": {"VTI": 72, "VXUS": 28},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path, "--income", "2000"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # Amount used: 25% of the --income paycheck, and it must be printed.
+        assert "Deploying $500.00" in out
+        assert "--income" in out
+        # Re-balance line: $285.71 into the only underweight, VXUS.
+        assert "$285.71" in out
+        assert "goes to VXUS" in out
+        assert "back at 70/30" in out
+        # Remainder line: pro-rata to targets.
+        assert "Remaining $214.29" in out
+        assert "VTI $150.00" in out
+        assert "VXUS $64.29" in out
+        # Share counts at the current prices.
+        assert "~1.5 sh" in out  # VTI $150.00 / $100.00
+
+    def test_plan_income_flag_overrides_percent_base(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "percent_of_income": 10,
+                    "income": 2000,
+                    "positions": {"VTI": 70, "VXUS": 30},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path, "--income", "4000"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "Deploying $400.00" in out
+        assert "$4,000.00" in out
+
+    def test_plan_fixed_contribution_ignores_income_flag(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "contribution": 1000,
+                    "positions": {"VTI": 70, "VXUS": 30},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path, "--income", "2000"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # On-target portfolio: whole $1,000 goes pro-rata (no re-balance line).
+        assert "Deploying $1,000.00" in out
+        assert "fixed" in out
+        assert "VTI $700.00" in out
+        assert "VXUS $300.00" in out
+        assert "back at" not in out
+
+    def test_plan_shortfall_reports_residual_drift(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "contribution": 100,
+                    "positions": {"VTI": 72, "VXUS": 28},
+                    "cash": 0,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # $100 < the $285.71 needed: all of it buys VXUS, residual drift shown.
+        assert "$100.00 of this paycheck goes to VXUS" in out
+        assert "back at" not in out  # targets are not restored yet
+        assert "VTI still 1.3 pts over" in out
+        assert "VXUS 1.3 pts under" in out
+
+    def test_plan_without_positions_deals_with_all_cash(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "contribution": 2000,
+                    "positions": {},
+                    "cash": 10000,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # Every asset is underweight; paycheck splits pro-rata to shortfalls.
+        assert "$1,400.00 of this paycheck goes to VTI" in out
+        assert "$600.00 of this paycheck goes to VXUS" in out
+
+    def test_plan_rejects_negative_income(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["plan", "--config", config_path, "--income", "-5"])
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "non-negative" in captured.err
+
+    def test_plan_fails_loudly_without_prices(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["plan", "--config", config_path])
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "No price available" in captured.err
