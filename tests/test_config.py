@@ -1,0 +1,206 @@
+"""Tests for portfolio_balancer.config validation."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from portfolio_balancer.config import ConfigError, load_config
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.yaml"
+
+
+def _write(tmp_path: Path, raw: object) -> Path:
+    path = tmp_path / "portfolio.yaml"
+    if isinstance(raw, str):
+        path.write_text(raw, encoding="utf-8")
+    else:
+        path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    return path
+
+
+def test_placeholder_config_loads():
+    config = load_config(PLACEHOLDER_CONFIG)
+    assert config.targets == {"VTI": 70.0, "VXUS": 30.0}
+    assert config.drift_threshold_points == 3.0
+    assert config.contribution.amount == 500.0
+
+
+def test_threshold_defaults_to_three_when_omitted(tmp_path):
+    config = load_config(
+        _write(
+            tmp_path,
+            {"portfolio": {"targets": {"VTI": 100}, "contribution": 100}},
+        )
+    )
+    assert config.drift_threshold_points == 3.0
+
+
+def test_percent_of_income_contribution(tmp_path):
+    config = load_config(
+        _write(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 50, "VXUS": 50},
+                    "percent_of_income": 10,
+                    "income": 2000,
+                }
+            },
+        )
+    )
+    assert config.contribution.percent_of_income == 10.0
+    assert config.contribution.income == 2000.0
+
+
+def test_weights_within_tolerance_accepted(tmp_path):
+    load_config(
+        _write(tmp_path, {"portfolio": {"targets": {"VTI": 70.2, "VXUS": 30}, "contribution": 1}})
+    )
+
+
+def test_missing_file():
+    with pytest.raises(ConfigError, match="not found"):
+        load_config("/nonexistent/portfolio.yaml")
+
+
+def test_invalid_yaml(tmp_path):
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load_config(_write(tmp_path, "portfolio: [unclosed"))
+
+
+def test_wrong_top_level_structure(tmp_path):
+    with pytest.raises(ConfigError, match="top-level mapping"):
+        load_config(_write(tmp_path, ["a", "b"]))
+    with pytest.raises(ConfigError, match="missing top-level 'portfolio'"):
+        load_config(_write(tmp_path, {"targets": {"VTI": 100}}))
+
+
+def test_missing_or_empty_tickers(tmp_path):
+    with pytest.raises(ConfigError, match="missing 'targets'"):
+        load_config(_write(tmp_path, {"portfolio": {"contribution": 1}}))
+    with pytest.raises(ConfigError, match="non-empty mapping"):
+        load_config(_write(tmp_path, {"portfolio": {"targets": {}, "contribution": 1}}))
+
+
+def test_non_numeric_weight(tmp_path):
+    with pytest.raises(ConfigError, match="must be a number"):
+        load_config(
+            _write(tmp_path, {"portfolio": {"targets": {"VTI": "seventy"}, "contribution": 1}})
+        )
+
+
+def test_negative_or_zero_weight(tmp_path):
+    with pytest.raises(ConfigError, match="must be a positive number"):
+        load_config(
+            _write(tmp_path, {"portfolio": {"targets": {"VTI": -70, "VXUS": 170}, "contribution": 1}})
+        )
+    with pytest.raises(ConfigError, match="must be a positive number"):
+        load_config(
+            _write(tmp_path, {"portfolio": {"targets": {"VTI": 0, "VXUS": 100}, "contribution": 1}})
+        )
+
+
+def test_non_finite_weight_rejected(tmp_path):
+    for bad in (".nan", ".inf"):
+        with pytest.raises(ConfigError, match="must be a positive number"):
+            load_config(
+                _write(
+                    tmp_path,
+                    f"portfolio:\n  targets:\n    VTI: {bad}\n  contribution: 1\n",
+                )
+            )
+
+
+def test_binary_file_rejected(tmp_path):
+    path = tmp_path / "portfolio.yaml"
+    path.write_bytes(b"\xff\xfe\x00\x01 binary")
+    with pytest.raises(ConfigError, match="Cannot read"):
+        load_config(path)
+
+
+def test_weights_not_summing_to_100(tmp_path):
+    with pytest.raises(ConfigError, match=r"sum to 95%.*tolerance"):
+        load_config(_write(tmp_path, {"portfolio": {"targets": {"VTI": 70, "VXUS": 25}, "contribution": 1}}))
+
+
+def test_contribution_and_percent_of_income_mutually_exclusive(tmp_path):
+    with pytest.raises(ConfigError, match="mutually exclusive"):
+        load_config(
+            _write(
+                tmp_path,
+                {
+                    "portfolio": {
+                        "targets": {"VTI": 100},
+                        "contribution": 500,
+                        "percent_of_income": 10,
+                        "income": 2000,
+                    }
+                },
+            )
+        )
+
+
+def test_percent_of_income_without_income(tmp_path):
+    with pytest.raises(ConfigError, match="requires an 'income'"):
+        load_config(
+            _write(tmp_path, {"portfolio": {"targets": {"VTI": 100}, "percent_of_income": 10}})
+        )
+
+
+def test_negative_contribution(tmp_path):
+    with pytest.raises(ConfigError, match="'contribution' must be a non-negative"):
+        load_config(_write(tmp_path, {"portfolio": {"targets": {"VTI": 100}, "contribution": -5}}))
+
+
+def test_negative_income(tmp_path):
+    with pytest.raises(ConfigError, match="'income' must be a non-negative"):
+        load_config(
+            _write(
+                tmp_path,
+                {
+                    "portfolio": {
+                        "targets": {"VTI": 100},
+                        "percent_of_income": 10,
+                        "income": -2000,
+                    }
+                },
+            )
+        )
+
+
+def test_negative_percent_of_income(tmp_path):
+    with pytest.raises(ConfigError, match="'percent_of_income' must be a non-negative"):
+        load_config(
+            _write(
+                tmp_path,
+                {
+                    "portfolio": {
+                        "targets": {"VTI": 100},
+                        "percent_of_income": -10,
+                        "income": 2000,
+                    }
+                },
+            )
+        )
+
+
+def test_no_contribution_configured(tmp_path):
+    with pytest.raises(ConfigError, match="set a contribution default"):
+        load_config(_write(tmp_path, {"portfolio": {"targets": {"VTI": 100}}}))
+
+
+def test_income_without_percent_of_income(tmp_path):
+    with pytest.raises(ConfigError, match="only valid together"):
+        load_config(_write(tmp_path, {"portfolio": {"targets": {"VTI": 100}, "income": 2000}}))
+
+
+def test_invalid_threshold(tmp_path):
+    with pytest.raises(ConfigError, match="'drift_threshold_points' must be a positive number"):
+        load_config(
+            _write(
+                tmp_path,
+                {"portfolio": {"targets": {"VTI": 100}, "drift_threshold_points": -1, "contribution": 1}},
+            )
+        )

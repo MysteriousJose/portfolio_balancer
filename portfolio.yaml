@@ -1,0 +1,17 @@
+# NOTE: These holdings are PLACEHOLDERS from the project plan example.
+# Replace tickers and target weights with your real holdings.
+
+portfolio:
+  # Target assets: ticker symbol -> target weight in percent (must sum to ~100).
+  targets:
+    VTI: 70
+    VXUS: 30
+
+  # Absolute drift threshold in percentage points; alert when an asset
+  # deviates from its target by at least this much. Default is 3.
+  drift_threshold_points: 3
+
+  # Default contribution to deploy each time you rebalance.
+  # Either a fixed dollar amount ("contribution") OR
+  # "percent_of_income" combined with an "income" amount; not both.
+  contribution: 500

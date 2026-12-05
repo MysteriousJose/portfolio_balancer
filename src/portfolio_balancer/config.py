@@ -1,0 +1,173 @@
+"""Load and validate portfolio.yaml into a plain config object."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# Weights must sum to within this many percentage points of 100.
+WEIGHT_SUM_TOLERANCE_POINTS = 0.5
+
+
+class ConfigError(Exception):
+    """Raised when portfolio.yaml is missing, malformed, or invalid."""
+
+
+@dataclass(frozen=True)
+class Contribution:
+    """Default contribution to deploy on each rebalance.
+
+    Exactly one of the two models is set:
+    - a fixed dollar amount, or
+    - a percentage of a declared income.
+    """
+
+    amount: float | None = None
+    percent_of_income: float | None = None
+    income: float | None = None
+
+    def describe(self) -> str:
+        if self.amount is not None:
+            return f"fixed ${self.amount:,.2f}"
+        return f"{self.percent_of_income:g}% of ${self.income:,.2f} income"
+
+
+@dataclass(frozen=True)
+class PortfolioConfig:
+    """Validated contents of portfolio.yaml."""
+
+    targets: dict[str, float]
+    drift_threshold_points: float
+    contribution: Contribution
+
+
+def load_config(path: str | Path) -> PortfolioConfig:
+    """Read portfolio.yaml at *path* and return a validated config.
+
+    Raises ConfigError with an actionable message on any problem.
+    """
+    path = Path(path)
+    if not path.is_file():
+        raise ConfigError(f"Config file not found: {path}")
+
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Cannot read {path} as UTF-8 text: {exc}") from exc
+
+    try:
+        raw = yaml.safe_load(raw_text)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+
+    return _validate(path, raw)
+
+
+def _validate(path: Path, raw: Any) -> PortfolioConfig:
+    if not isinstance(raw, dict):
+        raise ConfigError(
+            f"{path}: expected a top-level mapping, got {type(raw).__name__}"
+        )
+    if "portfolio" not in raw:
+        raise ConfigError(f"{path}: missing top-level 'portfolio' section")
+    section = raw["portfolio"]
+    if not isinstance(section, dict):
+        raise ConfigError(f"{path}: 'portfolio' must be a mapping")
+
+    targets = _validate_targets(path, section.get("targets"))
+    threshold = _validate_threshold(path, section.get("drift_threshold_points"))
+    contribution = _validate_contribution(path, section)
+    return PortfolioConfig(targets, threshold, contribution)
+
+
+def _checked_number(path: Path, field: str, value: Any, *, positive: bool) -> float:
+    """Validate a YAML scalar is a finite number with the right sign.
+
+    *field* names the value in error messages; *positive* requires > 0
+    instead of >= 0. Non-finite values (NaN/inf) are rejected here so they
+    cannot slip past the sign and sum checks.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ConfigError(f"{path}: {field} must be a number, got {value!r}")
+    if not math.isfinite(value) or (value <= 0 if positive else value < 0):
+        rule = "a positive number" if positive else "a non-negative number"
+        raise ConfigError(f"{path}: {field} must be {rule}, got {value}")
+    return float(value)
+
+
+def _validate_targets(path: Path, raw: Any) -> dict[str, float]:
+    if raw is None:
+        raise ConfigError(f"{path}: missing 'targets' section under 'portfolio'")
+    if not isinstance(raw, dict) or not raw:
+        raise ConfigError(
+            f"{path}: 'targets' must be a non-empty mapping of TICKER: weight_percent"
+        )
+
+    targets: dict[str, float] = {}
+    for ticker, weight in raw.items():
+        targets[str(ticker)] = _checked_number(
+            path, f"target weight for '{ticker}'", weight, positive=True
+        )
+
+    total = sum(targets.values())
+    if abs(total - 100.0) > WEIGHT_SUM_TOLERANCE_POINTS:
+        raise ConfigError(
+            f"{path}: target weights sum to {total:g}%, expected 100% "
+            f"(+/- {WEIGHT_SUM_TOLERANCE_POINTS} points tolerance)"
+        )
+    return targets
+
+
+def _validate_threshold(path: Path, raw: Any) -> float:
+    if raw is None:
+        return 3.0
+    return _checked_number(path, "'drift_threshold_points'", raw, positive=True)
+
+
+def _validate_contribution(path: Path, section: dict[str, Any]) -> Contribution:
+    has_amount = "contribution" in section
+    has_percent = "percent_of_income" in section
+    has_income = "income" in section
+
+    if has_amount and has_percent:
+        raise ConfigError(
+            f"{path}: 'contribution' and 'percent_of_income' are mutually "
+            "exclusive; use one or the other"
+        )
+
+    if has_percent:
+        percent = _checked_number(
+            path, "'percent_of_income'", section["percent_of_income"], positive=False
+        )
+        if not has_income:
+            raise ConfigError(
+                f"{path}: 'percent_of_income' requires an 'income' amount"
+            )
+        income = _checked_number(
+            path, "'income'", section["income"], positive=False
+        )
+        return Contribution(percent_of_income=percent, income=income)
+
+    if has_amount:
+        amount = _checked_number(
+            path, "'contribution'", section["contribution"], positive=False
+        )
+        if has_income:
+            raise ConfigError(
+                f"{path}: 'income' is only valid together with 'percent_of_income'"
+            )
+        return Contribution(amount=amount)
+
+    if has_income:
+        raise ConfigError(
+            f"{path}: 'income' is only valid together with 'percent_of_income'"
+        )
+
+    raise ConfigError(
+        f"{path}: set a contribution default: either 'contribution: <dollars>' "
+        "or 'percent_of_income: <pct>' with 'income: <dollars>'"
+    )

@@ -1,0 +1,64 @@
+"""Command-line interface for portfolio-balancer."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from .config import ConfigError, load_config
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the `pb` console script. Returns a process exit code."""
+    # Shared options for the root parser and every subcommand, so --config
+    # works both before and after the subcommand name.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--config",
+        # SUPPRESS keeps the root parser's value when the flag is given
+        # before the subcommand; an explicit flag on the subcommand wins.
+        default=argparse.SUPPRESS,
+        type=Path,
+        help="Path to portfolio.yaml (default: portfolio.yaml in cwd)",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="pb",
+        description="Track a target allocation and plan rebalancing.",
+        parents=[common],
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser(
+        "check",
+        parents=[common],
+        help="Load the config and print a summary of your targets.",
+    )
+    # M1+ subcommands (plan, send-test-alert) attach to `subparsers` and
+    # dispatch on `args.command`.
+
+    args = parser.parse_args(argv)
+    config_path = getattr(args, "config", Path("portfolio.yaml"))
+
+    # `check` is the only subcommand so far; M1+ commands dispatch here.
+    return _cmd_check(config_path)
+
+
+def _cmd_check(config_path: Path) -> int:
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"Config: {config_path}")
+    print("Targets:")
+    for ticker, weight in config.targets.items():
+        print(f"  {ticker}: {weight:g}%")
+    print(f"Drift threshold: {config.drift_threshold_points:g} points")
+    print(f"Contribution default: {config.contribution.describe()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
