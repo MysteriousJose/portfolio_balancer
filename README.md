@@ -109,10 +109,10 @@ Prices:
   VXUS: $80.53 (as of 2026-12-05 15:21 UTC)
 ```
 
-Prices come from Yahoo Finance (via yfinance). Every successful run refreshes a small
-JSON cache (`~/.cache/portfolio_balancer/prices.json`) recording each ticker's last
-known price and the UTC timestamp it was observed. If a fetch fails, the cached price
-is used instead and explicitly marked `stale`:
+Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
+fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
+recording each ticker's last known price and the UTC timestamp it was observed. If a
+fetch fails, the cached price is used instead and explicitly marked `stale`:
 
 ```sh
 Prices:

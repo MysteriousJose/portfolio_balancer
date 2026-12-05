@@ -57,7 +57,7 @@ substitution. Deleting the file is the only way to force "no cache".
 | Some fetches fail, cache has entries | Per-ticker `warning:` on stderr; failed tickers print `(stale, cached from …)`; exit `0`. |
 | All fetches fail, cache has entries | Same as above for every ticker; warning on stderr; exit `0`. |
 | Fetch succeeds, cache write fails | `warning:` on stderr, fresh prices still printed; exit `0` — cache health never fails the command. |
-| A ticker fails **and** has no cache entry | `error: No price available for: …` on stderr naming every such ticker; exit `1`. |
+| A ticker fails **and** has no cache entry | A `warning: … ; no price available` line plus `error: No price available for: …` on stderr naming every such ticker; exit `1`. |
 | Cache file missing/corrupt | Treated as an empty cache (entries silently skipped); if a fetch also fails, the hard error above fires. |
 
 Known gap (tracked in Gitea issue #2): when the cache file exists but is corrupt and

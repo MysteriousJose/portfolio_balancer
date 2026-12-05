@@ -45,8 +45,12 @@ tests/           # pytest; no network
 - `from __future__ import annotations`; type hints throughout; dataclasses for
   structured data.
 - Dedicated exception types with actionable messages (`ConfigError`,
-  `PriceFetchError`, `CacheError`, `PriceUnavailableError`); the CLI catches them,
-  prints `error: …` to stderr, and returns exit code 1.
+  `PriceFetchError`, `CacheError`, `PriceUnavailableError`). The CLI catches
+  config/resolution errors as `error: …` + exit code 1; `CacheError` is
+  deliberately downgraded to a `warning:` with exit 0 (cache health never fails
+  the command). `PriceFetchError` is the strict contract for library callers —
+  the CLI uses `fetch_prices_best_effort` instead so partial outages can fall
+  back to the cache.
 - **Pure where it costs money**: the drift and rebalance math (M2/M3) is planned as
   plain data in → plain data out with hand-computed tests; that's where review
   energy goes. `prices.py`/`notify.py` stay dumb and swappable.

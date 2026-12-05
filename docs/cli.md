@@ -40,10 +40,14 @@ Prices:
   cache because the live fetch failed is explicitly marked:
   `VTI: $355.00 (stale, cached from 2026-12-04 21:07 UTC)`.
 
-### Warnings (stderr, exit code unaffected)
+### Warnings (stderr)
 
 - `warning: could not fetch fresh price for <TICKER> (<reason>); using cached price`
   — one line per ticker whose live fetch failed but whose cached price was usable.
+  This variant alone does not affect the exit code.
+- `warning: could not fetch fresh price for <TICKER> (<reason>); no price available`
+  — the ticker has neither a fresh nor a cached price. This warning accompanies the
+  `error: No price available for: …` hard failure and exit code `1` below.
 - `warning: <reason>` — the price cache could not be written (e.g. permissions).
   Fresh prices are still shown; the command does not fail because of a cache-write
   problem.
