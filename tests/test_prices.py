@@ -112,3 +112,33 @@ def test_last_price_yfinance_reads_last_close(monkeypatch):
     monkeypatch.setitem(sys.modules, "yfinance", fake_module)
 
     assert prices._last_price_yfinance("VTI") == 359.9
+
+
+def test_last_price_yfinance_rejects_non_finite_close(monkeypatch):
+    """A non-empty frame with a NaN last Close is a failure, not a price."""
+
+    class FakeFrame:
+        empty = False
+
+        def __getitem__(self, key):
+            assert key == "Close"
+            return self
+
+        @property
+        def iloc(self):
+            class _Last:
+                def __getitem__(self, idx):
+                    return float("nan")
+
+            return _Last()
+
+    class FakeTicker:
+        def history(self, period: str):
+            return FakeFrame()
+
+    fake_module = types.ModuleType("yfinance")
+    fake_module.Ticker = lambda symbol: FakeTicker()
+    monkeypatch.setitem(sys.modules, "yfinance", fake_module)
+
+    with pytest.raises(ValueError, match="non-finite price"):
+        prices._last_price_yfinance("HALTED")

@@ -129,3 +129,24 @@ def test_check_fails_when_no_fresh_and_no_cached_price(capsys, stubbed_prices):
     assert "No price available" in captured.err
     assert "VTI" in captured.err
     assert "VXUS" in captured.err
+    # Per-ticker fetch failure details must survive the hard-error path.
+    assert "could not fetch fresh price for VTI (no data)" in captured.err
+
+
+def test_check_survives_cache_write_failure(capsys, stubbed_prices, tmp_path, monkeypatch):
+    """Fresh prices are printed even when the cache cannot be written."""
+    configure, _ = stubbed_prices
+    # Point the cache at a path whose parent cannot be created (a file
+    # occupies the directory slot), so update_cache raises CacheError.
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(cli, "CACHE_PATH", blocker / "prices.json")
+
+    configure({"VTI": 359.90, "VXUS": 92.11}, {})
+
+    exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert "VTI: $359.90 (as of" in captured.out
+    assert "warning" in captured.err

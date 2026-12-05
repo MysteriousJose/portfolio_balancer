@@ -75,3 +75,17 @@ def test_resolve_without_fresh_or_cached_raises_listing_tickers():
 def test_format_as_of_renders_utc_display_string():
     assert format_as_of("2026-12-04T16:00:00+00:00") == "2026-12-04 16:00 UTC"
     assert format_as_of(OLD) == "2026-12-03 21:00 UTC"
+
+
+def test_load_cache_skips_entries_with_unparseable_timestamp(tmp_path: Path):
+    path = tmp_path / "prices.json"
+    path.write_text(
+        json.dumps(
+            {
+                "GOOD": {"price": 359.9, "as_of": OLD},
+                "BAD": {"price": 100.0, "as_of": "yesterday"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert load_cache(path) == {"GOOD": PriceEntry(price=359.9, as_of=OLD)}

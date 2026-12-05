@@ -64,6 +64,10 @@ def load_cache(path: Path = DEFAULT_CACHE_PATH) -> dict[str, PriceEntry]:
         price, as_of = value.get("price"), value.get("as_of")
         if isinstance(price, (int, float)) and not isinstance(price, bool):
             if isinstance(as_of, str):
+                try:
+                    datetime.fromisoformat(as_of)
+                except ValueError:
+                    continue  # mangled timestamp: skip this entry
                 entries[str(ticker)] = PriceEntry(float(price), as_of)
     return entries
 

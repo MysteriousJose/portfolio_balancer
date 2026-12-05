@@ -90,13 +90,24 @@ def _print_price_table(tickers: list[str]) -> int:
         else:
             cache = load_cache(CACHE_PATH)
     except CacheError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+        # A cache-write failure must not fail the command: fresh prices were
+        # still fetched. Warn and fall back to whatever is readable on disk.
+        print(f"warning: {exc}", file=sys.stderr)
+        cache = load_cache(CACHE_PATH)
 
     fresh_entries = {
         ticker: PriceEntry(price=price, as_of=timestamp)
         for ticker, price in fresh_prices.items()
     }
+
+    # Warn about per-ticker fetch failures before resolving, so the
+    # specific error messages survive even when resolution hard-fails.
+    for ticker, message in failures.items():
+        source = "using cached price" if ticker in cache else "no price available"
+        print(
+            f"warning: could not fetch fresh price for {ticker} ({message}); {source}",
+            file=sys.stderr,
+        )
 
     try:
         resolved = resolve_prices(tickers, fresh_entries, cache)
@@ -114,14 +125,6 @@ def _print_price_table(tickers: list[str]) -> int:
         else:
             print(f"  {entry.ticker}: ${entry.price:,.2f} (as of {format_as_of(entry.as_of)})")
 
-    for ticker, message in failures.items():
-        if ticker in fresh_entries:
-            continue
-        source = "using cached price" if ticker in cache else "no price available"
-        print(
-            f"warning: could not fetch fresh price for {ticker} ({message}); {source}",
-            file=sys.stderr,
-        )
     return 0
 
 

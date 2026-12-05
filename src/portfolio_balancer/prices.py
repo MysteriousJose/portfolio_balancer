@@ -7,6 +7,8 @@ failures are loud, and the single network call is isolated in
 
 from __future__ import annotations
 
+import math
+
 
 class PriceFetchError(Exception):
     """Raised when one or more tickers' prices cannot be determined."""
@@ -59,4 +61,9 @@ def _last_price_yfinance(ticker: str) -> float:
     history = yf.Ticker(ticker).history(period="1d")
     if history.empty:
         raise ValueError(f"no price data returned for '{ticker}'")
-    return float(history["Close"].iloc[-1])
+    value = float(history["Close"].iloc[-1])
+    if not math.isfinite(value):
+        # yfinance can return a non-empty frame whose last Close is NaN
+        # (halted/suspended symbols); treat it as a per-ticker failure.
+        raise ValueError(f"non-finite price data returned for '{ticker}'")
+    return value
