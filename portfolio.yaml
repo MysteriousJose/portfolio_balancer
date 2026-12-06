@@ -22,12 +22,12 @@ portfolio:
   # must appear in targets above. "holdings" is accepted as an alias for
   # "positions"; use one or the other. Optional; omit for a cash-only plan.
   positions:
-    VTI: 72
-    VXUS: 28
+    VTI: 6.429
+    VXUS: 15.797
 
   # Cash balance not invested in the targets above. Optional; default 0.
   cash: 0
 
   # ntfy topic for push notifications (`--notify`, `pb send-test-alert`).
   # Optional; omit to run without notifications.
-  # ntfy_topic: your-topic-here
+  ntfy_topic: portfolio_balancer
