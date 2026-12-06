@@ -1,5 +1,6 @@
 """Tests for the `pb` command-line interface (prices stubbed, no network)."""
 
+import builtins
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import yaml
 
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
+from portfolio_balancer.config import load_config
 from portfolio_balancer.notify import NotifyError
 from portfolio_balancer.state import update_cache
 
@@ -808,3 +810,188 @@ class TestHistoryCommand:
 
         assert exit_code == 1
         assert "non-negative" in captured.err
+
+
+def _raise_os_error(*_args) -> None:
+    """Stand-in for update_income that always fails the write."""
+    raise OSError("read-only filesystem")
+
+
+# A config written as raw text so the paycheck tests keep comments intact.
+_PERCENT_INCOME_CONFIG_TEXT = """# Target 70/30 split; income drives the paycheck contribution.
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  drift_threshold_points: 3
+  percent_of_income: 25
+  income: 400  # current income
+  positions:
+    VTI: 72
+    VXUS: 28
+  cash: 0
+"""
+
+
+class TestPaycheckCommand:
+    """`pb paycheck <amount>` plans one paycheck by CLI amount."""
+
+    @staticmethod
+    def _stub_input(monkeypatch, answer: str | None) -> list[str]:
+        """Replace builtins.input; returns the recorded prompts.
+
+        *answer* is what input() returns; None simulates EOF.
+        """
+        prompts: list[str] = []
+
+        def fake_input(prompt: str = "") -> str:
+            prompts.append(prompt)
+            if answer is None:
+                raise EOFError
+            return answer
+
+        monkeypatch.setattr(builtins, "input", fake_input)
+        return prompts
+
+    def _write_percent_income_config(self, tmp_path: Path) -> Path:
+        path = tmp_path / "portfolio.yaml"
+        path.write_text(_PERCENT_INCOME_CONFIG_TEXT, encoding="utf-8")
+        return path
+
+    def test_paycheck_uses_cli_amount_not_yaml_income(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "n")
+        config_path = self._write_percent_income_config(tmp_path)
+
+        # yaml income is $400; 25% of the $2,000 paycheck must be $500.
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "Deploying $500.00" in out
+        assert "$2,000.00 income" in out
+
+    def test_paycheck_rejects_non_positive_amount(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        prompts = self._stub_input(monkeypatch, "y")
+        config_path = self._write_percent_income_config(tmp_path)
+
+        exit_code = main(["paycheck", "-5", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "positive" in captured.err
+        # A rejected amount never reaches the income prompt.
+        assert prompts == []
+
+    def test_paycheck_requires_percent_of_income(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "y")
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["paycheck", "500", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "percent_of_income" in captured.err
+
+    def test_paycheck_yes_updates_income_in_place(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        prompts = self._stub_input(monkeypatch, "Y")
+        config_path = self._write_percent_income_config(tmp_path)
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert prompts == [f"Set income in {config_path} to $2,000.00? [y/N]"]
+        assert f"Updated income in {config_path} to $2,000.00." in captured.out
+        # The income line is rewritten, comments and layout preserved.
+        text = config_path.read_text(encoding="utf-8")
+        assert "  income: 2000  # current income\n" in text
+        assert "# Target 70/30 split" in text
+        # The rewritten config still loads and parses the new income.
+        config = load_config(config_path)
+        assert config.contribution.income == 2000.0
+
+    def test_paycheck_no_answer_leaves_income_unchanged(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "n")
+        config_path = self._write_percent_income_config(tmp_path)
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert config_path.read_text(encoding="utf-8") == before
+        assert "Updated income" not in captured.out
+
+    def test_paycheck_eof_skips_prompt_update_silently(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, None)
+        config_path = self._write_percent_income_config(tmp_path)
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert config_path.read_text(encoding="utf-8") == before
+        assert "Updated income" not in captured.out
+
+    def test_paycheck_income_update_failure_warns_but_keeps_exit_code(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "y")
+        config_path = self._write_percent_income_config(tmp_path)
+        # Fail the update at its seam; chmod-based read-only files succeed
+        # anyway when the test process runs as root (common in CI).
+        monkeypatch.setattr(cli, "update_income", _raise_os_error)
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert f"warning: could not update income in {config_path}" in captured.err
+
+    def test_paycheck_exits_3_on_breach_like_plan(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "n")
+        # 65/35 positions are 5 pts off target: a breach at the 3-point alert.
+        config_path = tmp_path / "portfolio.yaml"
+        config_path.write_text(
+            _PERCENT_INCOME_CONFIG_TEXT.replace("VTI: 72", "VTI: 65").replace(
+                "VXUS: 28", "VXUS: 35"
+            ),
+            encoding="utf-8",
+        )
+
+        exit_code = main(["paycheck", "100", "--config", str(config_path)])
+        out = capsys.readouterr().out
+
+        assert exit_code == 3  # breach exit code, same as plan
+        assert "Deploying $25.00" in out

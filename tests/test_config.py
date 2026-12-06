@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from portfolio_balancer.config import ConfigError, load_config
+from portfolio_balancer.config import ConfigError, load_config, update_income
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.yaml"
@@ -315,3 +315,53 @@ class TestNtfyTopic:
     def test_non_string_ntfy_topic_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
             self._load(tmp_path, {"ntfy_topic": 12345})
+
+
+class TestUpdateIncome:
+    """update_income rewrites the `income:` line in place, preserving formatting."""
+
+    CONFIG_TEXT = (
+        "# Target 60/40 split; income drives the paycheck contribution.\n"
+        "portfolio:\n"
+        "  targets:\n"
+        "    VTI: 60\n"
+        "    VXUS: 40\n"
+        "  percent_of_income: 10\n"
+        "  income: 2000  # keep this comment\n"
+        "  contribution_unused: null\n"
+    )
+
+    def _write(self, tmp_path: Path, text: str | None = None) -> Path:
+        path = tmp_path / "portfolio.yaml"
+        path.write_text(text if text is not None else self.CONFIG_TEXT, encoding="utf-8")
+        return path
+
+    def test_updates_value_preserving_comments(self, tmp_path):
+        path = self._write(tmp_path)
+        update_income(path, 2500)
+        text = path.read_text(encoding="utf-8")
+        assert "  income: 2500  # keep this comment\n" in text
+        assert "# Target 60/40 split" in text
+        assert "contribution_unused: null" in text
+        # The rewritten file still loads and parses the new income.
+        config = load_config(path)
+        assert config.contribution.income == 2500.0
+
+    def test_non_integer_value_keeps_decimals(self, tmp_path):
+        path = self._write(tmp_path)
+        update_income(path, 2250.5)
+        assert "income: 2250.5" in path.read_text(encoding="utf-8")
+
+    def test_raises_when_no_income_line(self, tmp_path):
+        path = self._write(
+            tmp_path,
+            "portfolio:\n  targets:\n    VTI: 100\n  contribution: 500\n",
+        )
+        with pytest.raises(ConfigError, match="no 'income:' line"):
+            update_income(path, 2500)
+        # A failed update must leave the file untouched.
+        assert "contribution: 500" in path.read_text(encoding="utf-8")
+
+    def test_raises_when_file_missing(self, tmp_path):
+        with pytest.raises(ConfigError, match="not found|Cannot read"):
+            update_income(tmp_path / "missing.yaml", 2500)

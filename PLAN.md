@@ -121,9 +121,13 @@ the unit tests live and where review energy goes — a bug there costs money.
   it drags.
 - ✅ Done when: `pb check; echo $?` behaves sanely.
 
-### v2 backlog (pinned, not built yet)
-- Homelab nightly cron + real alerting with the 14-days-or-+1pt dedupe rule and
-  alert state.
+### v2 → see [v2PLAN.md](v2PLAN.md)
+
+v1 is done. The v2 scope (nightly cron + real alerting with the 14-days-or-+1pt dedupe
+rule and alert state) is planned, decided, and milestone-broken-down in
+**[v2PLAN.md](v2PLAN.md)**. The remaining backlog items below stay reactive — promoted
+only when their trigger condition occurs:
+
 - Automated holdings (broker CSV import or API) if manual YAML hurts.
 - Relative drift definition if smaller allocations appear.
 - Stooq price fallback only if Yahoo proves flaky.
