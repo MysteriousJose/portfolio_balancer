@@ -25,6 +25,8 @@ The suite must pass **without network access** — every external seam is stubbe
   inject a fake `yfinance` module for the `_last_price_yfinance` seam tests.
 - Cache: pytest `tmp_path` for the JSON cache file.
 - Config: hand-written YAML fixtures via `tmp_path`.
+- Config writes (`pb buy`, paycheck income persistence): edit copies of the
+  fixtures in `tmp_path`; the interactive prompt is stubbed via `builtins.input`.
 - Notifications: `send_ntfy_message` takes an injectable `opener` transport seam;
   tests pass a fake and never hit the network.
 - Drift/rebalance math: no seams needed — pure functions tested with
@@ -43,14 +45,16 @@ src/portfolio_balancer/
 ├── drift.py       # weights + signed/absolute drift per asset — PURE (M2)
 ├── rebalance.py   # contribution allocation: buys + pro-rata remainder — PURE (M3)
 ├── notify.py      # ntfy push via stdlib urllib; injectable opener seam (M4)
-└── cli.py         # pb entrypoint: check / plan / send-test-alert
+├── history.py     # local run history (JSON, capped) for pb history (M5)
+├── record.py      # comment-preserving line-based YAML editor for pb buy
+└── cli.py         # pb entrypoint: check / plan / paycheck / history / buy / send-test-alert
 
 tests/             # pytest; no network
 ```
 
 Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
 `test_state.py`, `test_holdings.py`, `test_drift.py`, `test_rebalance.py`,
-`test_notify.py`, `test_cli.py`.
+`test_notify.py`, `test_history.py`, `test_buy.py`, `test_cli.py`.
 
 ## Conventions
 

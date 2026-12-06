@@ -12,8 +12,9 @@ file you update after each trade.
 command working through network hiccups), and prints your targets, a price table, and the
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
 exact dollars into underweights to restore the targets, plus a pro-rata split of any
-remainder. `pb buy` records a trade you made by adding the shares to your holdings and
-decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
+remainder. `pb paycheck <amount>` plans one paycheck by amount and can persist it as
+your income base. `pb buy` records a trade you made by adding the shares to your
+holdings and decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -172,6 +173,28 @@ After this contribution: VTI still 20.4 pts over, VXUS 20.4 pts under.
 Contribution resolution: `--income` overrides the YAML income base for a
 `percent_of_income` contribution; a fixed `contribution` ignores it. The amount and its
 source are always printed. Omitting `--income` uses the YAML defaults.
+
+### `pb paycheck`
+
+Plans a single paycheck by the amount you just got — identical output to `pb plan`,
+but the contribution is `percent_of_income`% of the command-line amount instead of
+the YAML income base. Afterwards it offers to set that amount as `income` in
+`portfolio.yaml` (y/N prompt), so the next plain `pb plan` uses it:
+
+```sh
+$ pb paycheck 2000
+Config: portfolio.yaml
+Deploying $500.00 (25% of $2,000.00 income (--income override))
+...
+$743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
+Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
+Set income in portfolio.yaml to $2,000.00? [y/N] y
+Updated income in portfolio.yaml to $2,000.00.
+```
+
+Requires a `percent_of_income` contribution in the config and a positive amount.
+Declining the prompt (or running non-interactively, e.g. from cron) skips the
+update silently; a failed save only warns and never changes the exit code.
 
 ### `pb buy`
 

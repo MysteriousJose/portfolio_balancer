@@ -148,6 +148,51 @@ Edge cases:
 | `2` | Notification error (see below). |
 | `3` | Drift breach: at least one asset's **absolute** drift is ≥ `drift_threshold_points` (same rules as `pb check`). Precedence: `1` beats `3`, `2` beats `3`. |
 
+## `pb paycheck`
+
+One-paycheck run: prints the plan exactly like `pb plan`, but the contribution is
+`percent_of_income`% of the **command-line amount** instead of the config's income
+base. After the plan prints, it offers to persist that amount as the config's
+`income` so the next plain `pb plan` uses it.
+
+```sh
+pb paycheck 2000
+pb paycheck 2000 --notify
+```
+
+- The amount must be a positive number.
+- The config must use a `percent_of_income` contribution; a fixed `contribution`
+  config is rejected (`error: pb paycheck requires 'percent_of_income' ...`).
+- Output is otherwise identical to `pb plan`; the contribution line shows the CLI
+  amount as the source:
+  `Deploying $500.00 (25% of $2,000.00 income (--income override))`.
+
+### Income persistence prompt
+
+Only after the plan actually printed (exit codes 0/2/3 — never on a hard failure),
+the command asks:
+
+```text
+Set income in portfolio.yaml to $2,000.00? [y/N]
+```
+
+- `y`/`yes`: the `income:` line in the config is rewritten in place (line-based,
+  comments and layout preserved), then `Updated income in portfolio.yaml to
+  $2,000.00.` prints.
+- Any other answer, EOF, or Ctrl-C (including non-interactive runs like cron or
+  piped stdin) skips the update silently.
+- A failed save prints `warning: could not update income in ...` on stderr and
+  never changes the exit code — the plan itself already printed.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Plan printed (notification delivered if `--notify`), no drift breach. |
+| `1` | Non-positive amount, config error, config without `percent_of_income`, or price error (same resolution rules as `pb check`). The income prompt is never reached. |
+| `2` | Notification error (see below). |
+| `3` | Drift breach (same rules as `pb plan`). The income prompt still runs. |
+
 ## `pb history`
 
 Prints the most recent check runs recorded by `pb check` in the local history
@@ -179,6 +224,46 @@ is appended when that run breached the drift threshold.
 |---|---|
 | `0` | History printed (or `No history yet.`). |
 | `1` | Invalid `--last` (negative). |
+
+## `pb buy`
+
+Records a trade you already made: fetches the ticker's price, converts dollars
+into shares, and edits `portfolio.yaml` in place. No broker connection — the YAML
+is the ledger.
+
+```sh
+pb buy VTI 250
+```
+
+```text
+Prices:
+  VTI: $220.10 (as of 2026-12-06 21:51 UTC)
+Bought $250.00 of VTI at $220.10/share → +1.136 shares (new total: 7.565)
+Cash: $1,000.00 → $750.00
+```
+
+- The amount must be a positive dollar amount; the ticker must appear in `targets`.
+- The price comes from the same source as `pb check`: a fresh yfinance fetch with
+  fallback to the local cache (marked `stale` when used). A ticker with no price
+  at all is a hard error.
+- What gets edited (in `src/portfolio_balancer/record.py`, line-based so comments
+  and layout survive; no new dependencies):
+  - the ticker's line under `positions` (or `holdings`) grows by
+    `amount / price`, rounded to three decimals; a ticker with no line yet is
+    added to the block;
+  - the `cash:` line shrinks by the dollar amount when the file has one (the buy
+    fails if that would make cash negative); with no `cash:` line, cash is left
+    alone.
+- The edited file is re-validated before it is written. Structures the editor
+  cannot handle safely (e.g. inline `positions: {VTI: 6}`) are an explicit error,
+  never a silent rewrite.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Purchase recorded, config edited and re-validated. |
+| `1` | Non-positive or non-finite amount, config error, ticker not in `targets`, or no price available (fresh or cached). The config file is left untouched. |
 
 ## Notifications (ntfy)
 
