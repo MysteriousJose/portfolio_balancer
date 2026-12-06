@@ -315,7 +315,7 @@ Full CLI reference: [docs/cli.md](docs/cli.md).
 ## Roadmap / design notes
 
 Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
-[development](docs/development.md).
+[development](docs/development.md) · [releasing](docs/release.md).
 
 The plan (see `PLAN.md` for the full version) settles on:
 
