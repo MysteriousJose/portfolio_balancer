@@ -1,24 +1,25 @@
 # Portfolio Balancer
 
 Tracks a target asset allocation across N user-chosen tickers (e.g. 70% VTI / 30% VXUS),
-detects when positions drift beyond a threshold, and (eventually) tells you exactly how
-to deploy your paycheck to get back in balance. Python 3.11+, local-first, holdings live
-in a manual YAML file you update after each trade.
+detects when positions drift beyond a threshold, and tells you exactly how to deploy your
+paycheck to get back in balance. Python 3.11+, local-first, holdings live in a manual YAML
+file you update after each trade.
 
 ## Status
 
-**Early development.** `pb check` works end-to-end: it loads and validates your
-`portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that
-keeps the command working through network hiccups), and prints the config summary
-plus a price table with as-of timestamps. Notifications push the report to ntfy via
-`--notify` and `pb send-test-alert`.
+**Early development, v1 feature-complete.** `pb check` loads and validates your
+`portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that keeps the
+command working through network hiccups), and prints your targets, a price table, and the
+per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
+exact dollars into underweights to restore the targets, plus a pro-rata split of any
+remainder. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | Scaffold: config load + validation, `pb check` | ✅ done |
 | M1 | Prices: yfinance quotes with a local JSON cache | ✅ done |
-| M2 | Drift math: weights + absolute drift per asset (test-first) | planned |
-| M3 | Rebalance planner: `pb plan` two-line contribution guidance | planned |
+| M2 | Drift math: weights + absolute drift per asset (test-first) | ✅ done |
+| M3 | Rebalance planner: `pb plan` two-line contribution guidance | ✅ done |
 | M4 | ntfy push: `--notify` flag + `pb send-test-alert` | ✅ done |
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | planned |
 
@@ -62,10 +63,23 @@ portfolio:
 
   # Default contribution to deploy at each rebalance. Two mutually
   # exclusive styles:
-  percent_of_income: 10   # combined with:
-  income: 2000            #   ...a declared income amount
+  percent_of_income: 25  # combined with:
+  income: 400            #   ...a declared income amount
   # OR:
-  # contribution: 500     #   ...a fixed dollar amount
+  # contribution: 500    #   ...a fixed dollar amount
+
+  # Current holdings: ticker -> share count. Every ticker must be a
+  # target. Optional; omit for a cash-only plan. "holdings" is accepted
+  # as an alias for "positions" (not both).
+  positions:
+    VTI: 72
+    VXUS: 28
+
+  # Cash balance not invested in the targets. Optional; default 0.
+  cash: 0
+
+  # ntfy topic for `--notify` and `pb send-test-alert`. Optional.
+  # ntfy_topic: your-topic-here
 ```
 
 Field rules (enforced by the validator in `config.py`):
@@ -79,6 +93,11 @@ Field rules (enforced by the validator in `config.py`):
   - `percent_of_income: <pct>` + `income: <dollars>` — both non-negative; `income` is
     only valid together with `percent_of_income`.
   - Omitting all three is an error.
+- **`positions`** — optional mapping of ticker → share count (non-negative). Every ticker
+  must appear in `targets`. `holdings` works as an alias; setting both is an error.
+- **`cash`** — optional non-negative dollar balance; counted in the portfolio total but
+  not in any target. Default `0`.
+- **`ntfy_topic`** — optional non-empty string for push notifications.
 
 Example validation errors you'll see on a bad config:
 
@@ -86,6 +105,7 @@ Example validation errors you'll see on a bad config:
 error: portfolio.yaml: target weights sum to 95%, expected 100% (+/- 0.5 points tolerance)
 error: portfolio.yaml: 'contribution' and 'percent_of_income' are mutually exclusive; use one or the other
 error: portfolio.yaml: 'percent_of_income' requires an 'income' amount
+error: portfolio.yaml: position ticker 'SPY' is not a target ticker
 error: Config file not found: portfolio.yaml
 ```
 
@@ -94,7 +114,9 @@ them with your real holdings.
 
 ## Usage
 
-The only command implemented so far is `check`:
+### `pb check`
+
+Loads the config, prints the summary, fetches prices, and reports drift per asset:
 
 ```sh
 $ pb check
@@ -107,7 +129,55 @@ Contribution default: 25% of $400.00 income
 Prices:
   VTI: $359.90 (as of 2026-12-05 15:21 UTC)
   VXUS: $80.53 (as of 2026-12-05 15:21 UTC)
+Drift:
+  VTI 68.2% (target 70%, drift 1.8 pts — OK)
+  VXUS 31.5% (target 30%, drift 1.5 pts — OK)
+  Cash: 0.0% of portfolio
 ```
+
+An asset is flagged `ALERT` when its absolute drift is at least
+`drift_threshold_points`.
+
+### `pb plan`
+
+Plans how to deploy your contribution — buy underweights only, never sell. The re-balance
+buys restore the target weights exactly when possible; any surplus is invested pro-rata to
+targets to maintain the split:
+
+```sh
+$ pb plan --income 2000
+Config: portfolio.yaml
+Deploying $500.00 (25% of $2,000.00 income (--income override))
+Prices:
+  VTI: $359.90 (as of 2026-12-05 15:21 UTC)
+  VXUS: $80.53 (as of 2026-12-05 15:21 UTC)
+Drift:
+  VTI 68.2% (target 70%, drift 1.8 pts — OK)
+  VXUS 31.5% (target 30%, drift 1.5 pts — OK)
+  Cash: 0.0% of portfolio
+$743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
+Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
+```
+
+Without drift, the re-balance line is skipped and the whole contribution goes pro-rata.
+When the contribution can't fully cover the re-balance, all of it goes to the underweights
+and the residual drift after the contribution is shown:
+
+```text
+$500.00 of this paycheck goes to VXUS (~6.2 sh)
+After this contribution: VTI still 20.4 pts over, VXUS 20.4 pts under.
+```
+
+Contribution resolution: `--income` overrides the YAML income base for a
+`percent_of_income` contribution; a fixed `contribution` ignores it. The amount and its
+source are always printed. Omitting `--income` uses the YAML defaults.
+
+### Prices and caching
+
+Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
+fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
+recording each ticker's last known price and the UTC timestamp it was observed. If a
+fetch fails, the cached price is used instead and explicitly marked `stale`:
 
 Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
 fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
@@ -125,6 +195,18 @@ A ticker with neither a fresh nor a cached price is a hard error (exit code 1) �
 the tool never invents a price. See [docs/prices.md](docs/prices.md) for the cache
 format and failure-mode details.
 
+### Notifications (ntfy)
+
+Set `ntfy_topic` in your config, then push any report to your phone:
+
+```sh
+pb check --notify      # prints the report, then pushes the drift table
+pb plan --notify       # prints the report, then pushes drift table + plan guidance
+pb send-test-alert     # verifies delivery with a short test message
+```
+
+### Config file location
+
 Load a config file other than `./portfolio.yaml` with `--config`, which works either
 before or after the subcommand:
 
@@ -135,10 +217,11 @@ pb check --config ~/my-portfolio.yaml
 
 Exit codes:
 
-- `0` — config loaded and every ticker resolved a price (fresh or cached)
-- `1` — config error (missing file, invalid YAML, failed validation) **or** a price
-  error (some ticker has neither a fresh nor a cached price); the reason is printed
-  to stderr
+- `0` — success (report printed; notification delivered if requested)
+- `1` — config error (missing file, invalid YAML, failed validation), a contribution
+  resolution error, or a price error (some ticker has neither a fresh nor a cached
+  price); the reason is printed to stderr
+- `2` — notification error (`--notify` without `ntfy_topic`, or the ntfy POST failed)
 
 Full CLI reference: [docs/cli.md](docs/cli.md).
 
@@ -152,14 +235,13 @@ The plan (see `PLAN.md` for the full version) settles on:
 - **Drift**: absolute drift only in v1, alerting when an asset deviates from target by
   at least the threshold (default ≥ 3 percentage points). Relative drift is a known
   limitation.
-- **Rebalancing**: buy underweights only; never sell.
-- **Entire-paycheck deployment**: `pb plan` gives every dollar a job — a re-balance
-  line (exact dollars into underweights to restore targets) plus a remainder line
-  (surplus invested pro-rata to target weights to maintain the split). If income is
+- **Rebalancing**: buy underweights only; never sell. `pb plan` gives every dollar a job —
+  a re-balance line (exact dollars into underweights to restore targets) plus a remainder
+  line (surplus invested pro-rata to target weights to maintain the split). If income is
   less than needed, all of it goes to underweights and residual drift is shown.
 - **v1 limitations**: manual holdings (broker import is v2), no autonomous alerts
-  (`pb plan` arrives in M3; the `--notify` flag arrives in M4), run manually until
-  homelab cron in v2.
+  (run `pb check --notify` / `pb plan --notify` yourself; scheduled alerting is v2),
+  run manually until homelab cron in v2.
 - **v2 backlog**: nightly cron + real alerting with a 14-days-or-+1pt dedupe rule,
   broker CSV/API holdings import, relative drift, Stooq price fallback, dividends and
   tax-lot-aware selling — all deferred until they become real needs.

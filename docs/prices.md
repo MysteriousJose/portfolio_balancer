@@ -2,7 +2,8 @@
 
 How `pb` gets prices, what it does when the network or Yahoo misbehaves, and the
 on-disk cache format. Implemented in `src/portfolio_balancer/prices.py` and
-`src/portfolio_balancer/state.py` (milestone M1).
+`src/portfolio_balancer/state.py` (milestone M1). Both `pb check` and `pb plan`
+resolve prices through the same path (CLI helper `_print_price_table`).
 
 ## Sources
 
