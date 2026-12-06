@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,10 @@ import yaml
 
 # Weights must sum to within this many percentage points of 100.
 WEIGHT_SUM_TOLERANCE_POINTS = 0.5
+
+# Matches a `income:` key line, capturing the indent+key, the value, and any
+# trailing comment so update_income can rewrite the value in place.
+_INCOME_LINE = re.compile(r"^(\s*income:\s*)(\S+)(.*)$")
 
 
 class ConfigError(Exception):
@@ -228,3 +233,36 @@ def _validate_contribution(path: Path, section: dict[str, Any]) -> Contribution:
         f"{path}: set a contribution default: either 'contribution: <dollars>' "
         "or 'percent_of_income: <pct>' with 'income: <dollars>'"
     )
+
+
+def update_income(config_path: str | Path, income: float) -> None:
+    """Rewrite the `income:` value in *config_path* in place, line by line.
+
+    'income' is only valid together with 'percent_of_income', so the key
+    appears at most once in a valid config; that single line is rewritten
+    in place, preserving any trailing comment and the rest of the file's
+    formatting. Raises ConfigError when the file cannot be read or has no
+    income line. OSError from the write propagates to the caller.
+    """
+    path = Path(config_path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Cannot read {path} as UTF-8 text: {exc}") from exc
+
+    updated = False
+    new_lines: list[str] = []
+    for line in text.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        line_end = line[len(body):]
+        match = _INCOME_LINE.match(body)
+        if match is not None and not updated:
+            new_lines.append(f"{match.group(1)}{income:g}{match.group(3)}{line_end}")
+            updated = True
+        else:
+            new_lines.append(line)
+
+    if not updated:
+        raise ConfigError(f"{path}: no 'income:' line found to update")
+
+    path.write_text("".join(new_lines), encoding="utf-8")

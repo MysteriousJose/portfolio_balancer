@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import ConfigError, PortfolioConfig, load_config
+from .config import ConfigError, PortfolioConfig, load_config, update_income
 from .drift import DriftReport, compute_drift
 from .history import DEFAULT_HISTORY_PATH, append_history, load_history
 from .notify import NotifyError, send_ntfy_message
@@ -90,6 +90,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Push the drift report and plan to the configured ntfy topic after printing.",
     )
+    paycheck_parser = subparsers.add_parser(
+        "paycheck",
+        parents=[common],
+        help="Plan one paycheck by amount and optionally persist it as income.",
+    )
+    paycheck_parser.add_argument(
+        "amount",
+        type=float,
+        help="Paycheck amount in dollars (must be positive).",
+    )
+    paycheck_parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Push the drift report and plan to the configured ntfy topic after printing.",
+    )
     subparsers.add_parser(
         "send-test-alert",
         parents=[common],
@@ -116,6 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_send_test_alert(config_path)
     if args.command == "history":
         return _cmd_history(args.last)
+    if args.command == "paycheck":
+        return _cmd_paycheck(config_path, args.amount, notify=args.notify)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -168,6 +185,96 @@ def _cmd_plan(config_path: Path, income: float | None, *, notify: bool) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
+    return _run_plan(config_path, config, amount, description, notify=notify)
+
+
+def _cmd_paycheck(config_path: Path, paycheck_amount: float, *, notify: bool) -> int:
+    """Plan one paycheck by command-line amount, then offer to persist it.
+
+    The amount replaces the config's income base; after printing the plan
+    (exactly like `pb plan`), the user is asked whether to rewrite the
+    `income:` value in the config so the next `pb plan` uses this paycheck.
+    """
+    if paycheck_amount <= 0:
+        print(
+            f"error: paycheck amount must be a positive number, got {paycheck_amount}",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if config.contribution.percent_of_income is None:
+        print(
+            "error: pb paycheck requires 'percent_of_income' in the contribution "
+            "section of your config",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        amount, description = resolve_contribution(
+            income_override=paycheck_amount,
+            fixed_amount=config.contribution.amount,
+            percent_of_income=config.contribution.percent_of_income,
+            default_income=config.contribution.income,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    exit_code = _run_plan(config_path, config, amount, description, notify=notify)
+    # Only offer the update when the plan actually printed (exit codes
+    # 0/2/3); a hard failure (exit 1) means nothing useful to persist yet.
+    if exit_code != 1:
+        _offer_income_update(config_path, paycheck_amount)
+    return exit_code
+
+
+def _offer_income_update(config_path: Path, paycheck_amount: float) -> None:
+    """Ask whether to persist *paycheck_amount* as the config's income.
+
+    Any answer other than y/yes, EOF, or interrupt skips the update
+    silently. A failed update warns on stderr but never changes the exit
+    code: the plan itself already printed successfully.
+    """
+    prompt = f"Set income in {config_path} to ${paycheck_amount:,.2f}? [y/N]"
+    try:
+        answer = input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt, OSError):
+        # Non-interactive stdin (cron, piped input) behaves like EOF.
+        return
+    if answer not in ("y", "yes"):
+        return
+    try:
+        update_income(config_path, paycheck_amount)
+    except (OSError, ConfigError) as exc:
+        print(
+            f"warning: could not update income in {config_path}: {exc}",
+            file=sys.stderr,
+        )
+        return
+    print(f"Updated income in {config_path} to ${paycheck_amount:,.2f}.")
+
+
+def _run_plan(
+    config_path: Path,
+    config: PortfolioConfig,
+    amount: float,
+    description: str,
+    *,
+    notify: bool,
+) -> int:
+    """Print the plan for *amount* and return the exit code.
+
+    Shared body of `pb plan` and `pb paycheck`, after contribution
+    resolution. Keeps the plan/notify/breach exit-code semantics identical:
+    0 or BREACH_EXIT_CODE normally, NOTIFY_EXIT_CODE on notify failure.
+    """
     print(f"Config: {config_path}")
     print(f"Deploying ${amount:,.2f} ({description})")
 
