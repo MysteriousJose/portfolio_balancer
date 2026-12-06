@@ -15,6 +15,8 @@ exact dollars into underweights to restore the targets, plus a pro-rata split of
 remainder. `pb paycheck <amount>` plans one paycheck by amount and can persist it as
 your income base. `pb buy` records a trade you made by adding the shares to your
 holdings and decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
+`pb alert` is the nightly job: it checks for drift breaches and pings ntfy at most
+once per breach, deduped per asset (14-day window or 1-point drift growth).
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -24,6 +26,8 @@ holdings and decrementing cash. Notifications push the report to ntfy via `--not
 | M3 | Rebalance planner: `pb plan` two-line contribution guidance | ✅ done |
 | M4 | ntfy push: `--notify` flag + `pb send-test-alert` | ✅ done |
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
+| M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
+| M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 
 ## Installation
 
@@ -225,6 +229,32 @@ yfinance fetch with fallback to the local cache (marked `stale` when used).
 No price at all, an unknown ticker, or a bad config is an error on stderr
 (exit code 1) and the file is left untouched.
 
+### `pb alert`
+
+The nightly drift check: sends at most one ntfy message when a breach earns it,
+and stays silent (exit 0) otherwise. An asset alerts when its absolute drift is
+at or past `drift_threshold_points` and one of:
+
+- it has never alerted before;
+- at least 14 days have passed since its last alert;
+- its drift grew by at least 1 point since the drift recorded at the last alert.
+
+The message body is the drift table plus a trade-plan summary, and its ntfy
+priority scales with the worst firing breach (3/4/5 at 1x/2x/3x the threshold).
+Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json`
+(`--alert-state PATH` overrides for one run); they are written only after a
+successful send, so a failed delivery retries the next night. Every non-dry-run
+appends one record to the history file with a `status` key (`ok`/`error`).
+
+```sh
+pb alert             # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run   # print per-asset ALERT/suppress decisions; send nothing
+```
+
+Exit codes: `0` on any successful run (even a breach that fired or was
+suppressed), `1` for config/price/alert-state errors, `2` for a missing
+`ntfy_topic` or a failed delivery — never `3`.
+
 ### Prices and caching
 
 Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
@@ -256,6 +286,7 @@ Set `ntfy_topic` in your config, then push any report to your phone:
 pb check --notify      # prints the report, then pushes the drift table
 pb plan --notify       # prints the report, then pushes drift table + plan guidance
 pb send-test-alert     # verifies delivery with a short test message
+pb alert               # dedupe-gated breach alerts (see above)
 ```
 
 ### Config file location
@@ -277,13 +308,14 @@ Exit codes:
 - `2` — notification error (`--notify` without `ntfy_topic`, or the ntfy POST failed)
 - `3` — drift breach: at least one asset's absolute drift is at or past the configured
   threshold, so a scheduled `pb check` / `pb plan` run can react to it
+  (`pb alert` never exits 3; a fired or suppressed alert is still a successful run)
 
 Full CLI reference: [docs/cli.md](docs/cli.md).
 
 ## Roadmap / design notes
 
 Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
-[development](docs/development.md).
+[development](docs/development.md) · [releasing](docs/release.md).
 
 The plan (see `PLAN.md` for the full version) settles on:
 

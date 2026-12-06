@@ -2,6 +2,7 @@
 
 import builtins
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,8 @@ from portfolio_balancer.state import update_cache
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.yaml"
 STALE_AS_OF = "2026-12-03T21:00:00+00:00"
+# Fixed UTC clock for the `pb alert` tests (dedupe windows are pinned).
+ALERT_NOW = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
 
 
 @pytest.fixture
@@ -70,10 +73,13 @@ class _SendRecorder:
 
     def __init__(self):
         self.calls: list[tuple[str, str, str]] = []
+        # Keyword arguments (e.g. priority) per call, same order as calls.
+        self.kwargs: list[dict] = []
         self.exception: Exception | None = None
 
     def __call__(self, topic, title, body, **kwargs):
         self.calls.append((topic, title, body))
+        self.kwargs.append(kwargs)
         if self.exception is not None:
             raise self.exception
 
@@ -84,6 +90,36 @@ def recorded_sends(monkeypatch):
     recorder = _SendRecorder()
     monkeypatch.setattr(cli, "send_ntfy_message", recorder)
     return recorder
+
+
+@pytest.fixture
+def alert_env(monkeypatch, tmp_path, stubbed_prices, recorded_sends):
+    """Pin the alert-state path and the alert clock for `pb alert` tests.
+
+    Returns (configure, alert_state_path, set_now) where configure comes
+    from stubbed_prices and set_now(moment) freezes cli._alert_now.
+    """
+    configure, _ = stubbed_prices
+    alert_state_path = tmp_path / "alert_state.json"
+    monkeypatch.setattr(cli, "ALERT_STATE_PATH", alert_state_path)
+
+    def set_now(moment):
+        monkeypatch.setattr(cli, "_alert_now", lambda: moment)
+
+    return configure, alert_state_path, set_now
+
+
+def _seed_alert_state(path: Path, records: dict[str, tuple[float, str]]) -> None:
+    """Write an alert-state file from {ticker: (drift_points, alerted_at)}."""
+    payload = {
+        ticker: {"drift_points": drift, "alerted_at": alerted_at}
+        for ticker, (drift, alerted_at) in records.items()
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def _load_history(tmp_path: Path) -> list[dict]:
+    return json.loads((tmp_path / "history.json").read_text(encoding="utf-8"))
 
 
 def test_check_with_config_before_subcommand(capsys, stubbed_prices):
@@ -995,3 +1031,443 @@ class TestPaycheckCommand:
 
         assert exit_code == 3  # breach exit code, same as plan
         assert "Deploying $25.00" in out
+
+
+class TestAlertCommand:
+    """`pb alert`: dedupe-gated ntfy pushes for drift breaches (M7)."""
+
+    @staticmethod
+    def _config(tmp_path, **overrides) -> str:
+        """A 70/30 config with a topic; override positions to set drift."""
+        section = {"positions": {"VTI": 61, "VXUS": 39}}  # 9 pts off at even prices
+        section.update(overrides)
+        raw = _holdings_config(ntfy_topic="nightly-test", **section)
+        return _write_config(tmp_path, raw)
+
+    def test_alert_never_alerted_breach_sends_and_writes_state(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        # A real breach, but the exit code says "run succeeded", not 3.
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "nightly-test"
+        assert title == "Portfolio alert"
+        assert "Drift:" in body and "Trade plan:" in body
+        # 9 pts vs a 3-pt threshold: 3x, the priority-5 band.
+        assert recorded_sends.kwargs[0]["priority"] == 5
+
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        assert set(state) == {"VTI", "VXUS"}
+        for record in state.values():
+            assert record["drift_points"] == pytest.approx(9.0)
+            assert record["alerted_at"] == ALERT_NOW.isoformat()
+
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "ok"
+        assert entries[0]["breach"] is True
+        assert set(entries[0]) == {
+            "timestamp",
+            "prices",
+            "weights_percent",
+            "drift_points",
+            "cash_percent",
+            "breach",
+            "status",
+        }
+
+    def test_alert_suppressed_run_sends_nothing_and_keeps_state(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        recent = (ALERT_NOW - timedelta(days=2)).isoformat()
+        # 4.5 pts recorded 2 days ago vs 5.0 now: 0.5 pts growth < 1.0.
+        _seed_alert_state(
+            state_path, {"VTI": (4.5, recent), "VXUS": (4.5, recent)}
+        )
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path, positions={"VTI": 65, "VXUS": 35})
+        before = state_path.read_text(encoding="utf-8")
+
+        exit_code = main(["alert", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+        assert "suppressed" in out
+        assert state_path.read_text(encoding="utf-8") == before
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "ok"
+
+    def test_alert_refires_at_exactly_14_days(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        # Exactly 14 days old with unchanged drift: the window is inclusive.
+        _seed_alert_state(
+            state_path, {"VTI": (9.0, (ALERT_NOW - timedelta(days=14)).isoformat())}
+        )
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+
+    def test_alert_does_not_refire_one_second_before_14_days(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        almost = ALERT_NOW - timedelta(days=14, seconds=-1)
+        _seed_alert_state(
+            state_path,
+            {"VTI": (9.0, almost.isoformat()), "VXUS": (9.0, almost.isoformat())},
+        )
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+
+    def test_alert_refires_on_exactly_1_point_growth(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        recent = (ALERT_NOW - timedelta(days=2)).isoformat()
+        # Recorded 8.0 vs 9.0 now: growth is exactly the 1.0-pt trigger.
+        _seed_alert_state(state_path, {"VTI": (8.0, recent)})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+
+    def test_alert_does_not_refire_on_0_99_point_growth(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        recent = (ALERT_NOW - timedelta(days=2)).isoformat()
+        _seed_alert_state(state_path, {"VTI": (8.01, recent), "VXUS": (8.01, recent)})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+
+    @pytest.mark.parametrize(
+        "vti_weight,expected_priority",
+        [
+            (67.0, 3),  # drift 3.0 pts: 1x threshold
+            (64.0, 4),  # drift 6.0 pts: exactly 2x threshold
+            (61.0, 5),  # drift 9.0 pts: exactly 3x threshold
+            (61.3, 4),  # drift 8.7 pts (2.9x): above 2x, below 3x
+        ],
+    )
+    def test_alert_priority_mapping_end_to_end(
+        self, capsys, alert_env, tmp_path, recorded_sends,
+        vti_weight, expected_priority,
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        # At equal prices and no cash, share counts equal weight percent,
+        # so VTI weight w gives both assets the same 70 - w drift.
+        config_path = self._config(
+            tmp_path,
+            positions={"VTI": vti_weight, "VXUS": 100 - vti_weight},
+        )
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        assert recorded_sends.kwargs[0]["priority"] == expected_priority
+
+    def test_alert_multiple_firing_assets_one_send_separate_records(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        recent = (ALERT_NOW - timedelta(days=2)).isoformat()
+        # VTI never alerted (fires at 9 pts); VXUS alerted 2 days ago at
+        # 8.5 (0.5 growth, suppressed) — one message for VTI only.
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+        before_vxus = json.loads(state_path.read_text(encoding="utf-8"))["VXUS"]
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        assert "VTI: +9.0 pts" not in recorded_sends.calls[0][2]
+        # Worst firing drift is 9 → priority 5 even though VXUS breached.
+        assert recorded_sends.kwargs[0]["priority"] == 5
+
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        assert state["VTI"]["alerted_at"] == ALERT_NOW.isoformat()
+        assert state["VXUS"] == before_vxus  # suppressed record untouched
+
+    def test_alert_no_breach_exits_0_without_sending(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        # 2 pts off target: inside the 3-pt threshold.
+        config_path = self._config(
+            tmp_path, positions={"VTI": 68, "VXUS": 32}
+        )
+
+        exit_code = main(["alert", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+        assert "nothing to do" in out
+        assert json.loads(state_path.read_text(encoding="utf-8")) == {}
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "ok"
+        assert entries[0]["breach"] is False
+
+    def test_alert_stale_prices_fire_with_stale_marker(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        _ = state_path
+        # No fresh prices at all: fall back to the stale cache and mark it.
+        configure({}, {"VTI": "network down", "VXUS": "network down"})
+        cache_path = tmp_path / "prices.json"
+        _write_cache(cache_path, {"VTI": 100.0, "VXUS": 100.0})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        body = recorded_sends.calls[0][2]
+        assert "STALE (as-of 2026-12-03 21:00 UTC)" in body
+
+    def test_alert_notify_failure_exits_2_with_error_history(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+        recorded_sends.exception = NotifyError("ntfy POST failed: HTTP 503")
+        before = state_path.read_text(encoding="utf-8")
+
+        exit_code = main(["alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy POST failed" in captured.err
+        # Failed delivery must not advance the dedupe clock.
+        assert state_path.read_text(encoding="utf-8") == before
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "error"
+        assert "503" in entries[0]["error"]
+
+    def test_alert_fetch_failure_without_cache_exits_1_with_error_history(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "No price available" in captured.err
+        assert recorded_sends.calls == []
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "error"
+        # `pb history` must stay backward compatible with the snapshot-less
+        # error record.
+        assert main(["history"]) == 0
+
+    def test_alert_missing_topic_exits_2_without_sending(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        raw = _holdings_config(positions={"VTI": 61, "VXUS": 39})
+        config_path = _write_config(tmp_path, raw)
+        before = state_path.read_text(encoding="utf-8")
+
+        exit_code = main(["alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy_topic" in captured.err
+        assert recorded_sends.calls == []
+        assert state_path.read_text(encoding="utf-8") == before
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "error"
+
+    def test_alert_corrupt_state_exits_1_with_stderr(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        state_path.write_text("{not json", encoding="utf-8")
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "Corrupt alert state" in captured.err
+        assert recorded_sends.calls == []
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        assert entries[0]["status"] == "error"
+
+    def test_alert_state_flag_overrides_default_path(
+        self, capsys, alert_env, tmp_path, recorded_sends, monkeypatch
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+        override_path = tmp_path / "custom_state.json"
+        # The override must exist too: a missing state file is a loud error,
+        # never a silent "never alerted" reset.
+        _seed_alert_state(override_path, {})
+
+        exit_code = main(
+            ["alert", "--config", config_path, "--alert-state", str(override_path)]
+        )
+
+        assert exit_code == 0
+        assert override_path.is_file()
+        # The default path was only read, never written.
+        assert json.loads(state_path.read_text(encoding="utf-8")) == {}
+
+    def test_alert_dry_run_prints_decisions_and_writes_nothing(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        recent = (ALERT_NOW - timedelta(days=2)).isoformat()
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+        before = state_path.read_text(encoding="utf-8")
+
+        exit_code = main(["alert", "--dry-run", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "VTI: ALERT (never alerted)" in out
+        assert (
+            "VXUS: suppress (last alert 2 days ago, "
+            "drift change 0.50 pts < 1.0)" in out
+        )
+        assert "Priority if sent: 5" in out
+        assert recorded_sends.calls == []
+        assert state_path.read_text(encoding="utf-8") == before
+        # Dry runs never touch the history file.
+        assert not (tmp_path / "history.json").exists()
+
+    def test_alert_dry_run_shows_expiry_and_growth_reasons(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(
+            state_path,
+            {
+                "VTI": (9.0, (ALERT_NOW - timedelta(days=14)).isoformat()),
+                "VXUS": (8.0, (ALERT_NOW - timedelta(days=2)).isoformat()),
+            },
+        )
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--dry-run", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "VTI: ALERT (last alert 14 days ago)" in out
+        assert "VXUS: ALERT (drift grew 1.0 pts since last alert)" in out
+
+    def test_alert_dry_run_fetch_failure_exits_1_without_history(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--dry-run", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "No price available" in captured.err
+        assert recorded_sends.calls == []
+        # Dry runs never write history, even when they fail.
+        assert not (tmp_path / "history.json").exists()
+
+    def test_alert_dry_run_corrupt_state_exits_1_without_history(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        state_path.write_text("{not json", encoding="utf-8")
+        set_now(ALERT_NOW)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["alert", "--dry-run", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "Corrupt alert state" in captured.err
+        assert recorded_sends.calls == []
+        assert not (tmp_path / "history.json").exists()
+
+    def test_alert_config_error_exits_1(self, capsys, alert_env):
+        exit_code = main(["alert", "--config", "/nonexistent/portfolio.yaml"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "not found" in captured.err

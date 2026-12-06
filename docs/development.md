@@ -75,3 +75,9 @@ Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
   largest allocation so dollars sum exactly.
 - Milestone scope lives in `PLAN.md`; settled decisions there are not relitigated
   casually.
+
+## Releasing
+
+`scripts/release.sh` builds the artifacts, tags, and publishes to both Gitea
+(source of truth) and GitHub (public mirror): `./scripts/release.sh 0.2.0 --bump`.
+Full details: [docs/release.md](release.md).

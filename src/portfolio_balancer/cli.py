@@ -5,10 +5,21 @@ from __future__ import annotations
 import argparse
 import math
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
+from .alerting import (
+    RE_ALERT_INTERVAL,
+    DEFAULT_ALERT_STATE_PATH,
+    AlertRecord,
+    AlertStateError,
+    load_alert_state,
+    priority_for,
+    save_alert_state,
+    should_alert,
+)
 from .config import ConfigError, PortfolioConfig, load_config, update_income
-from .drift import DriftReport, compute_drift
+from .drift import AssetDrift, DriftReport, compute_drift
 from .history import DEFAULT_HISTORY_PATH, append_history, load_history
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
@@ -23,6 +34,7 @@ from .state import (
     DEFAULT_CACHE_PATH,
     CacheError,
     PriceEntry,
+    ResolvedPrice,
     PriceUnavailableError,
     format_as_of,
     load_cache,
@@ -35,6 +47,8 @@ from .state import (
 CACHE_PATH = DEFAULT_CACHE_PATH
 # Module-level so tests can point the history at a temp path.
 HISTORY_PATH = DEFAULT_HISTORY_PATH
+# Module-level so tests can point the alert-state file at a temp path.
+ALERT_STATE_PATH = DEFAULT_ALERT_STATE_PATH
 
 
 # Exit code for notification problems (missing topic, delivery failure),
@@ -137,6 +151,22 @@ def main(argv: list[str] | None = None) -> int:
         type=float,
         help="Dollar amount invested (must be greater than 0).",
     )
+    alert_parser = subparsers.add_parser(
+        "alert",
+        parents=[common],
+        help="Nightly drift check: ping ntfy only when a breach earns it.",
+    )
+    alert_parser.add_argument(
+        "--alert-state",
+        type=Path,
+        default=None,
+        help="Override the alert-state file path for this run only.",
+    )
+    alert_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print what would or would not alert and why; send nothing, write nothing.",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -151,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_paycheck(config_path, args.amount, notify=args.notify)
     if args.command == "buy":
         return _cmd_buy(config_path, args.ticker, args.amount)
+    if args.command == "alert":
+        return _cmd_alert(
+            config_path, alert_state=args.alert_state, dry_run=args.dry_run
+        )
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -521,6 +555,271 @@ def _cmd_send_test_alert(config_path: Path) -> int:
     return exit_code
 
 
+def _alert_now() -> datetime:
+    """Current UTC time for alert dedupe decisions (tests monkeypatch this).
+
+    The clock lives at the CLI boundary so alerting.should_alert stays a
+    pure function with an injected *now*; it must be tz-aware because the
+    stored alert timestamps resolve to UTC.
+    """
+    return datetime.now(timezone.utc)
+
+
+def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) -> int:
+    """M7: the nightly alert run — a dedupe-gated ntfy push for drift breaches.
+
+    Unlike `check`/`plan`, exit 0 on any successful run (breach or not):
+    alerting is the job, not a side effect. Nonzero only on errors — 1 for
+    config/price/state problems, NOTIFY_EXIT_CODE for a missing topic or
+    delivery failure. Every non-dry-run appends one history record with a
+    'status' key ('ok' or 'error'); state is written on send only, so a
+    failed delivery retries the next night.
+    """
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    state_path = alert_state if alert_state is not None else ALERT_STATE_PATH
+    threshold = config.drift_threshold_points
+
+    resolved = _resolve_and_print_prices(list(config.targets))
+    if resolved is None:
+        # Dry runs never touch history, even on failure.
+        if not dry_run:
+            _append_alert_history(
+                None, {}, False, status="error", error="no price available"
+            )
+        return 1
+    prices = {entry.ticker: entry.price for entry in resolved}
+
+    now = _alert_now()
+    report = compute_drift(config.targets, config.positions, prices, config.cash)
+    breach_assets = [
+        asset
+        for asset in report.assets
+        if asset.absolute_drift_points >= threshold
+    ]
+
+    try:
+        states = load_alert_state(state_path)
+    except AlertStateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        if not dry_run:
+            _append_alert_history(
+                report, prices, bool(breach_assets), status="error", error=str(exc)
+            )
+        return 1
+
+    firing: list[tuple[AssetDrift, AlertRecord | None]] = []
+    for asset in breach_assets:
+        record = states.get(asset.ticker)
+        if should_alert(record, asset.absolute_drift_points, threshold, now):
+            firing.append((asset, record))
+
+    print(_format_drift(report, threshold))
+
+    if dry_run:
+        _print_dry_run_decisions(breach_assets, states, threshold, now)
+        return 0
+
+    if not firing:
+        if not breach_assets:
+            print(
+                f"No assets at or past the {threshold:g}-point drift "
+                "threshold; nothing to do."
+            )
+        else:
+            print(
+                f"{len(breach_assets)} breached asset(s) suppressed by "
+                "dedupe; nothing to send."
+            )
+        _append_alert_history(report, prices, bool(breach_assets), status="ok")
+        return 0
+
+    if not config.ntfy_topic:
+        print(
+            "error: pb alert requires an 'ntfy_topic' in the portfolio section "
+            "of your config",
+            file=sys.stderr,
+        )
+        _append_alert_history(
+            report, prices, True, status="error", error="no ntfy_topic configured"
+        )
+        return NOTIFY_EXIT_CODE
+
+    worst_drift = max(asset.absolute_drift_points for asset, _record in firing)
+    priority = priority_for(worst_drift, threshold)
+    body = _format_alert_body(report, firing, config, resolved)
+    try:
+        send_ntfy_message(
+            config.ntfy_topic, "Portfolio alert", body, priority=priority
+        )
+    except NotifyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        _append_alert_history(report, prices, True, status="error", error=str(exc))
+        return NOTIFY_EXIT_CODE
+
+    # Update state on send only: delivered alerts advance the dedupe clock;
+    # suppressed assets keep their existing records untouched.
+    updated_states = dict(states)
+    for asset, _record in firing:
+        updated_states[asset.ticker] = AlertRecord(
+            drift_points=asset.absolute_drift_points,
+            alerted_at=now.isoformat(),
+        )
+    try:
+        save_alert_state(updated_states, state_path)
+    except AlertStateError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        _append_alert_history(report, prices, True, status="error", error=str(exc))
+        return 1
+
+    _append_alert_history(report, prices, True, status="ok")
+    print(f"Alert sent to ntfy topic '{config.ntfy_topic}' (priority {priority}).")
+    return 0
+
+
+def _append_alert_history(
+    report: DriftReport | None,
+    prices: dict[str, float],
+    breach: bool,
+    *,
+    status: str,
+    error: str | None = None,
+) -> None:
+    """Append one `pb alert` run record to the history file.
+
+    Same flat snapshot shape as `pb check` plus a 'status' key ('ok' or
+    'error', with an 'error' detail on failures). *report* is None when the
+    run failed before drift could be computed (e.g. no prices), so the
+    snapshot keys are omitted — `pb history` printing tolerates that.
+    History-write failures stay non-fatal, like _append_history_entry.
+    """
+    entry: dict = {"prices": dict(prices), "breach": breach, "status": status}
+    if report is not None:
+        entry["weights_percent"] = {
+            asset.ticker: asset.weight_percent for asset in report.assets
+        }
+        entry["drift_points"] = {asset.ticker: asset.drift_points for asset in report.assets}
+        entry["cash_percent"] = report.cash_percent
+    if error is not None:
+        entry["error"] = error
+    try:
+        append_history(entry, HISTORY_PATH)
+    except OSError as exc:
+        print(
+            f"warning: could not append to history file {HISTORY_PATH}: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _format_alert_body(
+    report: DriftReport,
+    firing: list[tuple[AssetDrift, AlertRecord | None]],
+    config: PortfolioConfig,
+    resolved: list[ResolvedPrice],
+) -> str:
+    """The alert message body: drift table, optional STALE marker, trade plan.
+
+    The trade plan section is one line per firing asset (signed direction
+    and drift points), then the standard plan guidance for the config
+    contribution when its dollar amount resolves; an unresolvable
+    contribution just skips the guidance lines.
+    """
+    prices = {entry.ticker: entry.price for entry in resolved}
+    lines = [_format_drift(report, config.drift_threshold_points)]
+    stale_entries = [entry for entry in resolved if entry.stale]
+    if stale_entries:
+        # Pinned edge case: proceed but mark staleness — a possibly
+        # outdated breach alert beats silence.
+        oldest = min(stale_entries, key=lambda entry: _parse_as_utc(entry.as_of))
+        lines.append(f"STALE (as-of {format_as_of(oldest.as_of)})")
+    lines.append("Trade plan:")
+    for asset, _record in firing:
+        direction = "over" if asset.drift_points > 0 else "under"
+        lines.append(
+            f"  {asset.ticker}: {asset.drift_points:+.1f} pts — {direction} target"
+        )
+    try:
+        amount, _description = resolve_contribution(
+            income_override=None,
+            fixed_amount=config.contribution.amount,
+            percent_of_income=config.contribution.percent_of_income,
+            default_income=config.contribution.income,
+        )
+        plan = make_plan(
+            amount, config.targets, config.positions, prices, config.cash
+        )
+    except ValueError:
+        return "\n".join(lines)
+    lines.append(
+        _format_guidance(plan, prices, config.targets)
+    )
+    return "\n".join(lines)
+
+
+def _print_dry_run_decisions(
+    breach_assets: list[AssetDrift],
+    states: dict[str, AlertRecord],
+    threshold: float,
+    now: datetime,
+) -> None:
+    """`pb alert --dry-run`: one decision line per breached asset, plus the
+    priority that would be used. Sends nothing and writes nothing."""
+    print("Alert decisions:")
+    firing_drifts: list[float] = []
+    for asset in breach_assets:
+        record = states.get(asset.ticker)
+        fires = should_alert(
+            record, asset.absolute_drift_points, threshold, now
+        )
+        print(
+            f"  {asset.ticker}: "
+            f"{_dry_run_reason(record, asset.absolute_drift_points, fires, now)}"
+        )
+        if fires:
+            firing_drifts.append(asset.absolute_drift_points)
+    if firing_drifts:
+        worst = max(firing_drifts)
+        print(
+            f"Priority if sent: {priority_for(worst, threshold)} "
+            f"(worst firing drift {worst:.1f} pts vs {threshold:g} threshold)"
+        )
+    else:
+        print("Nothing would be sent.")
+
+
+def _dry_run_reason(
+    record: AlertRecord | None,
+    current_abs_drift: float,
+    fires: bool,
+    now: datetime,
+) -> str:
+    """Human-readable why for one dry-run decision line, per v2PLAN.md M7."""
+    if record is None:
+        return "ALERT (never alerted)"
+    elapsed = now - _parse_as_utc(record.alerted_at)
+    days_ago = elapsed.days
+    growth = current_abs_drift - record.drift_points
+    if fires:
+        if elapsed >= RE_ALERT_INTERVAL:
+            return f"ALERT (last alert {days_ago} days ago)"
+        return f"ALERT (drift grew {growth:.1f} pts since last alert)"
+    return (
+        f"suppress (last alert {days_ago} days ago, "
+        f"drift change {growth:.2f} pts < 1.0)"
+    )
+
+
+def _parse_as_utc(iso_timestamp: str) -> datetime:
+    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC, the
+    same convention state.py and alerting.py use."""
+    parsed = datetime.fromisoformat(iso_timestamp)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def _push_report(config: PortfolioConfig, title: str, body: str) -> int:
     """Send *body* to the configured ntfy topic; map failures to an exit code.
 
@@ -619,6 +918,16 @@ def _print_price_table(tickers: list[str]) -> dict[str, float] | None:
     (fresh or cached), or None when any ticker has neither a fresh nor a
     cached price.
     """
+    resolved = _resolve_and_print_prices(tickers)
+    if resolved is None:
+        return None
+    return {entry.ticker: entry.price for entry in resolved}
+
+
+def _resolve_and_print_prices(tickers: list[str]) -> list[ResolvedPrice] | None:
+    """Same fetch/cache/resolve flow and printing as _print_price_table, but
+    returning the full resolved entries (price + as-of + stale) so `pb alert`
+    can mark a stale message. None on the same hard-failure condition."""
     fresh_prices, failures = fetch_prices_best_effort(tickers)
 
     timestamp = utc_now_iso()
@@ -663,7 +972,7 @@ def _print_price_table(tickers: list[str]) -> dict[str, float] | None:
         else:
             print(f"  {entry.ticker}: ${entry.price:,.2f} (as of {format_as_of(entry.as_of)})")
 
-    return {entry.ticker: entry.price for entry in resolved}
+    return resolved
 
 
 if __name__ == "__main__":
