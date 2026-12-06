@@ -1,0 +1,522 @@
+"""Tests for `pb buy` (prices stubbed, no network; YAML edits verified on disk)."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from portfolio_balancer import cli
+from portfolio_balancer.cli import main
+from portfolio_balancer.config import load_config
+from portfolio_balancer.record import PortfolioEditError, record_purchase
+from portfolio_balancer.state import update_cache
+
+STALE_AS_OF = "2026-12-03T21:00:00+00:00"
+
+# A realistic hand-written config whose comments must survive a buy.
+COMMENTED_CONFIG = """\
+# NOTE: These holdings are placeholders for the tests.
+portfolio:
+  # Target assets: ticker symbol -> target weight in percent.
+  targets:
+    VTI: 70
+    VXUS: 30
+
+  # Absolute drift threshold in percentage points.
+  drift_threshold_points: 3
+
+  # Default contribution to deploy each time you rebalance.
+  contribution: 500
+
+  # Current holdings: ticker -> share count.
+  positions:
+    VTI: 6.429
+    VXUS: 15.797  # international slice
+
+  # Cash balance not invested in the targets above.
+  cash: 1000
+"""
+
+
+@pytest.fixture
+def stubbed_prices(monkeypatch, tmp_path):
+    """Stub the fetch seam and redirect the cache to a temp path.
+
+    Returns (set_result, cache_path) where set_result(configured by the
+    test) is a callable taking (prices, failures) that the stub returns.
+    The stub also records which tickers were asked for.
+    """
+    cache_path = tmp_path / "prices.json"
+    monkeypatch.setattr(cli, "CACHE_PATH", cache_path)
+
+    state = {"prices": {}, "failures": {}, "requested": []}
+
+    def fake_fetch(tickers):
+        state["requested"].extend(tickers)
+        return state["prices"], state["failures"]
+
+    monkeypatch.setattr(cli, "fetch_prices_best_effort", fake_fetch)
+
+    def configure(prices, failures):
+        state["prices"] = prices
+        state["failures"] = failures
+
+    return configure, cache_path, state
+
+
+def _write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "portfolio.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+class TestBuyHappyPath:
+    """`pb buy <ticker> <dollars>` records shares and decrements cash."""
+
+    def test_buy_updates_position_line_and_cash(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 220.10}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "250"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        # 250 / 220.10 = 1.1358... shares onto 6.429 => 7.565.
+        assert (
+            "Bought $250.00 of VTI at $220.10/share → +1.136 shares "
+            "(new total: 7.565)" in out
+        )
+        assert "Cash: $1,000.00 → $750.00" in out
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert "VTI: 7.565" in updated
+        assert "cash: 750" in updated
+        # The rest of the file is untouched, including the other position.
+        assert "VXUS: 15.797" in updated
+
+    def test_buy_preserves_comments_and_layout(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 220.10}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        for comment in (
+            "# NOTE: These holdings are placeholders for the tests.",
+            "# Target assets: ticker symbol -> target weight in percent.",
+            "# Current holdings: ticker -> share count.",
+            "# international slice",
+            "# Cash balance not invested in the targets above.",
+        ):
+            assert comment in updated
+
+    def test_buy_writes_still_load_as_valid_config(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "500"])
+        assert exit_code == 0
+
+        config = load_config(config_path)
+        # 6.429 + 5.000 shares at $100.00 => 11.429.
+        assert config.positions["VTI"] == pytest.approx(11.429)
+        assert config.positions["VXUS"] == pytest.approx(15.797)
+        assert config.cash == pytest.approx(500.0)
+
+    def test_buy_only_fetches_the_bought_ticker(self, capsys, stubbed_prices, tmp_path):
+        configure, _, state = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+        assert state["requested"] == ["VTI"]
+
+    def test_buy_without_cash_line_leaves_cash_alone(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+    VXUS: 15.797
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "Cash:" not in out
+        updated = config_path.read_text(encoding="utf-8")
+        assert "VTI: 7.429" in updated  # 6.429 + 1.000
+        assert "cash" not in updated
+
+    def test_buy_uses_the_holdings_alias(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  holdings:
+    VTI: 2
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "200"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert "holdings:" in updated
+        assert "VTI: 4.000" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(4.0)
+
+
+class TestBuyNewPosition:
+    """A ticker with no position line yet starts from zero shares."""
+
+    def test_buy_adds_missing_ticker_to_positions(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 200.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  # Current holdings: ticker -> share count.
+  positions:
+    VXUS: 15.797
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "200"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "+1.000 shares (new total: 1.000)" in out
+        updated = config_path.read_text(encoding="utf-8")
+        assert "VTI: 1.000" in updated
+        assert "VXUS: 15.797" in updated
+        assert "# Current holdings: ticker -> share count." in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(1.0)
+
+    def test_buy_creates_positions_block_when_absent(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "250"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert "positions:" in updated
+        assert "VTI: 2.500" in updated
+        assert "cash: 750" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(2.5)
+
+
+class TestBuyPriceResolution:
+    """Price comes from a fresh fetch with cache fallback; no price, no buy."""
+
+    def test_buy_falls_back_to_cached_price_when_fetch_fails(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, cache_path, _ = stubbed_prices
+        update_cache({"VTI": 200.0}, cache_path, as_of=STALE_AS_OF)
+        configure({}, {"VTI": "network down"})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert "stale, cached from 2026-12-03 21:00 UTC" in captured.out
+        assert "network down" in captured.err
+        assert "VTI: 6.929" in config_path.read_text(encoding="utf-8")
+
+    def test_buy_fails_without_fresh_or_cached_price(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({}, {"VTI": "no data"})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "No price available" in captured.err
+        assert "VTI" in captured.err
+        # A failed buy must not touch the config file.
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestBuyErrors:
+    """Bad input fails loudly on stderr with exit 1, file untouched."""
+
+    def test_buy_rejects_unknown_ticker(self, capsys, stubbed_prices, tmp_path):
+        configure, _, state = stubbed_prices
+        configure({}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "SPY", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "'SPY' is not a target ticker" in captured.err
+        # Validation happens before any network fetch.
+        assert state["requested"] == []
+        assert config_path.read_text(encoding="utf-8") == before
+
+    @pytest.mark.parametrize("amount", ["0", "-5", "0.0"])
+    def test_buy_rejects_non_positive_amount(self, capsys, stubbed_prices, tmp_path, amount):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", amount])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "amount must be a positive dollar amount" in captured.err
+
+    def test_buy_reports_missing_config(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+
+        exit_code = main(["buy", "--config", "/nonexistent/portfolio.yaml", "VTI", "100"])
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "not found" in captured.err
+
+    def test_buy_rejects_inline_flow_positions(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions: {VTI: 6.429, VXUS: 15.797}
+  cash: 1000
+""",
+        )
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "cannot edit inline" in captured.err
+        assert config_path.read_text(encoding="utf-8") == before
+
+    def test_buy_rejects_insufficient_cash(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "1500"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "cash" in captured.err
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestBuyDuplicateSectionKeys:
+    """A repeated section-level key is an explicit error, never a silent edit.
+
+    PyYAML keeps only the last duplicate key on load, so editing the first
+    occurrence would mis-write the file; record_purchase must refuse.
+    """
+
+    def test_buy_rejects_duplicate_positions_keys(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  cash: 1000
+  positions:
+    VTI: 2
+""",
+        )
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "appears 2 times" in captured.err
+        assert config_path.read_text(encoding="utf-8") == before
+
+    def test_buy_rejects_duplicate_cash_keys(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  cash: 1000
+  cash: 900
+""",
+        )
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "'cash' appears 2 times" in captured.err
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestBuyQuotedKeys:
+    """A hand-written quoted key must update the existing position, not
+    append a duplicate line that PyYAML would let silently replace it."""
+
+    def test_buy_updates_quoted_position_key(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            '''\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    "VTI": 6.429  # core slice
+    VXUS: 15.797
+  cash: 1000
+''',
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "200"])
+
+        assert exit_code == 0
+        updated = config_path.read_text(encoding="utf-8")
+        # One VTI position line only, rewritten in place; comment preserved.
+        assert "6.429" not in updated
+        assert updated.count("VTI: 8.429  # core slice") == 1
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(8.429)
+
+    def test_buy_rejects_duplicate_quoted_and_bare_ticker(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            '''\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    "VTI": 6.429
+    VTI: 2
+  cash: 1000
+''',
+        )
+        before = config_path.read_text(encoding="utf-8")
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "more than once" in captured.err
+        assert config_path.read_text(encoding="utf-8") == before
+
+    def test_record_purchase_rejects_unmatched_quoted_key(self, tmp_path):
+        # load_config rejects malformed YAML before the CLI edit runs, so the
+        # unmatched-quote guard is exercised directly at the record level.
+        config_path = _write(
+            tmp_path,
+            '''\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    "VTI: 6.429
+''',
+        )
+        before = config_path.read_text(encoding="utf-8")
+
+        with pytest.raises(PortfolioEditError, match="unmatched quote"):
+            record_purchase(
+                config_path, "VTI", 1.0, cash_dollars=0.0
+            )
+
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestBuyYamlOutput:
+    """The written file is always parseable YAML matching the config loader."""
+
+    def test_buy_keeps_yaml_parseable_by_pyyaml(self, capsys, stubbed_prices, tmp_path):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(tmp_path, COMMENTED_CONFIG)
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "300"])
+        assert exit_code == 0
+
+        raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+        section = raw["portfolio"]
+        assert section["positions"]["VTI"] == pytest.approx(9.429)
+        assert section["cash"] == pytest.approx(700)

@@ -12,7 +12,8 @@ file you update after each trade.
 command working through network hiccups), and prints your targets, a price table, and the
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
 exact dollars into underweights to restore the targets, plus a pro-rata split of any
-remainder. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
+remainder. `pb buy` records a trade you made by adding the shares to your holdings and
+decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -171,6 +172,35 @@ After this contribution: VTI still 20.4 pts over, VXUS 20.4 pts under.
 Contribution resolution: `--income` overrides the YAML income base for a
 `percent_of_income` contribution; a fixed `contribution` ignores it. The amount and its
 source are always printed. Omitting `--income` uses the YAML defaults.
+
+### `pb buy`
+
+Records a trade you already made: converts dollars into shares and edits your
+`portfolio.yaml` in place.
+
+```sh
+$ pb buy VTI 250
+Prices:
+  VTI: $220.10 (as of 2026-12-06 21:51 UTC)
+Bought $250.00 of VTI at $220.10/share → +1.136 shares (new total: 7.565)
+Cash: $1,000.00 → $750.00
+```
+
+What it edits:
+
+- The ticker's line under `positions` (or `holdings`) grows by `amount / price`,
+  rounded to three decimals; a ticker with no line yet is added to the block.
+- The `cash:` line shrinks by the dollar amount when the file has one (the buy
+  fails if that would make cash negative); with no `cash:` line, cash is left
+  alone.
+
+The ticker must appear in `targets`, and the amount must be a positive number.
+The file is edited line-by-line so your comments and layout survive; unusual
+structure (e.g. inline `positions: {VTI: 6}`) is a hard error rather than a
+silent rewrite. The price comes from the same source as `pb check` — a fresh
+yfinance fetch with fallback to the local cache (marked `stale` when used).
+No price at all, an unknown ticker, or a bad config is an error on stderr
+(exit code 1) and the file is left untouched.
 
 ### Prices and caching
 

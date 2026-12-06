@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from .drift import DriftReport, compute_drift
 from .history import DEFAULT_HISTORY_PATH, append_history, load_history
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
+from .record import PortfolioEditError, record_purchase
 from .rebalance import (
     RESTORED_EPSILON_POINTS,
     RebalancePlan,
@@ -121,6 +123,20 @@ def main(argv: list[str] | None = None) -> int:
         default=10,
         help="Number of entries to print, newest first (default: 10).",
     )
+    buy_parser = subparsers.add_parser(
+        "buy",
+        parents=[common],
+        help="Record a purchase: add shares to positions in the config YAML.",
+    )
+    buy_parser.add_argument(
+        "ticker",
+        help="Target ticker to buy (must appear in 'targets' in the config).",
+    )
+    buy_parser.add_argument(
+        "amount",
+        type=float,
+        help="Dollar amount invested (must be greater than 0).",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -133,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_history(args.last)
     if args.command == "paycheck":
         return _cmd_paycheck(config_path, args.amount, notify=args.notify)
+    if args.command == "buy":
+        return _cmd_buy(config_path, args.ticker, args.amount)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -307,6 +325,118 @@ def _run_plan(
             return notify_code
         return BREACH_EXIT_CODE if breach else 0
     return BREACH_EXIT_CODE if breach else 0
+
+
+def _cmd_buy(config_path: Path, ticker: str, amount: float) -> int:
+    """Record a purchase of *amount* dollars of *ticker* in the config YAML.
+
+    Fetches the ticker's price (fresh, with cache fallback), converts
+    dollars to shares, and edits portfolio.yaml in place — the ticker's
+    position line grows by the new shares (rounded to 3 decimals) and the
+    cash line, when present, shrinks by the dollar amount. Comments and
+    layout survive the edit; anything the editor cannot handle safely is
+    an explicit error, never a silent rewrite.
+    """
+    if not math.isfinite(amount) or amount <= 0:
+        print("error: amount must be a positive dollar amount", file=sys.stderr)
+        return 1
+
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    if ticker not in config.targets:
+        print(
+            f"error: '{ticker}' is not a target ticker; "
+            f"add it to 'targets' in {config_path} first",
+            file=sys.stderr,
+        )
+        return 1
+
+    price = _resolve_buy_price(ticker)
+    if price is None:
+        return 1
+
+    try:
+        edit = record_purchase(
+            config_path, ticker, amount / price, cash_dollars=amount
+        )
+    except PortfolioEditError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Bought ${amount:,.2f} of {ticker} at ${price:,.2f}/share "
+        f"\u2192 +{edit.shares_added:.3f} shares "
+        f"(new total: {edit.new_shares:.3f})"
+    )
+    if edit.previous_cash is not None:
+        print(
+            f"Cash: ${edit.previous_cash:,.2f} \u2192 ${edit.new_cash:,.2f}"
+        )
+    return 0
+
+
+def _resolve_buy_price(ticker: str) -> float | None:
+    """Resolve one ticker's price: fresh fetch first, cache as fallback.
+
+    Mirrors _print_price_table's fetch/update/resolve flow for a single
+    ticker (only the bought ticker is fetched — no other targets needed).
+    Returns the price, or None after printing the reason to stderr when
+    neither a fresh nor a cached price exists.
+    """
+    fresh_prices, failures = fetch_prices_best_effort([ticker])
+
+    timestamp = utc_now_iso()
+    try:
+        if fresh_prices:
+            cache = update_cache(fresh_prices, CACHE_PATH, as_of=timestamp)
+        else:
+            cache = load_cache(CACHE_PATH)
+    except CacheError as exc:
+        # A cache-write failure must not fail the command: a fresh price
+        # was still fetched. Warn and fall back to disk.
+        print(f"warning: {exc}", file=sys.stderr)
+        cache = load_cache(CACHE_PATH)
+
+    fresh_entries = {
+        symbol: PriceEntry(price=price, as_of=timestamp)
+        for symbol, price in fresh_prices.items()
+    }
+    if failures:
+        source = "using cached price" if ticker in cache else "no price available"
+        print(
+            f"warning: could not fetch fresh price for {ticker} "
+            f"({failures[ticker]}); {source}",
+            file=sys.stderr,
+        )
+
+    try:
+        resolved = resolve_prices([ticker], fresh_entries, cache)
+    except PriceUnavailableError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+
+    entry = resolved[0]
+    print("Prices:")
+    if entry.stale:
+        print(
+            f"  {entry.ticker}: ${entry.price:,.2f} "
+            f"(stale, cached from {format_as_of(entry.as_of)})"
+        )
+    else:
+        print(
+            f"  {entry.ticker}: ${entry.price:,.2f} (as of {format_as_of(entry.as_of)})"
+        )
+    if entry.price <= 0:
+        print(
+            f"error: no usable price for {ticker} (got ${entry.price:,.2f})",
+            file=sys.stderr,
+        )
+        return None
+    return entry.price
 
 
 def _has_breach(report: DriftReport, threshold_points: float) -> bool:
