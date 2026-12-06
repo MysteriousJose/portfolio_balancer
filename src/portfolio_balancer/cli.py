@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .config import ConfigError, PortfolioConfig, load_config
 from .drift import DriftReport, compute_drift
+from .history import DEFAULT_HISTORY_PATH, append_history, load_history
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
 from .rebalance import (
@@ -30,11 +31,17 @@ from .state import (
 
 # Module-level so tests can point the cache at a temp path.
 CACHE_PATH = DEFAULT_CACHE_PATH
+# Module-level so tests can point the history at a temp path.
+HISTORY_PATH = DEFAULT_HISTORY_PATH
 
 
 # Exit code for notification problems (missing topic, delivery failure),
 # kept distinct from exit 1 (config/data errors).
 NOTIFY_EXIT_CODE = 2
+
+# Exit code for a drift breach (any asset at or past the alert threshold),
+# kept distinct from exits 1 and 2 so cron can react to drift specifically.
+BREACH_EXIT_CODE = 3
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,6 +95,17 @@ def main(argv: list[str] | None = None) -> int:
         parents=[common],
         help="Send a short test message to the configured ntfy topic.",
     )
+    history_parser = subparsers.add_parser(
+        "history",
+        parents=[common],
+        help="Print recent check runs from the local history file.",
+    )
+    history_parser.add_argument(
+        "--last",
+        type=int,
+        default=10,
+        help="Number of entries to print, newest first (default: 10).",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -96,6 +114,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_check(config_path, notify=args.notify)
     if args.command == "send-test-alert":
         return _cmd_send_test_alert(config_path)
+    if args.command == "history":
+        return _cmd_history(args.last)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -120,9 +140,14 @@ def _cmd_check(config_path: Path, *, notify: bool) -> int:
     drift_text = _format_drift(report, config.drift_threshold_points)
     print(drift_text)
 
+    breach = _has_breach(report, config.drift_threshold_points)
+    _append_history_entry(report, prices, breach)
     if notify:
-        return _push_report(config, "Portfolio check", drift_text)
-    return 0
+        notify_code = _push_report(config, "Portfolio check", drift_text)
+        if notify_code != 0:
+            return notify_code
+        return BREACH_EXIT_CODE if breach else 0
+    return BREACH_EXIT_CODE if breach else 0
 
 
 def _cmd_plan(config_path: Path, income: float | None, *, notify: bool) -> int:
@@ -164,13 +189,82 @@ def _cmd_plan(config_path: Path, income: float | None, *, notify: bool) -> int:
     print(drift_text)
     print(guidance_text)
 
+    breach = _has_breach(report, config.drift_threshold_points)
     if notify:
-        return _push_report(
+        notify_code = _push_report(
             config,
             "Portfolio plan",
             f"{drift_text}\n{guidance_text}",
         )
+        if notify_code != 0:
+            return notify_code
+        return BREACH_EXIT_CODE if breach else 0
+    return BREACH_EXIT_CODE if breach else 0
+
+
+def _has_breach(report: DriftReport, threshold_points: float) -> bool:
+    """True when any asset is at or past the alert threshold (same test
+    _format_drift uses to mark a line ALERT)."""
+    return any(
+        asset.absolute_drift_points >= threshold_points for asset in report.assets
+    )
+
+
+def _append_history_entry(
+    report: DriftReport, prices: dict[str, float], breach: bool
+) -> None:
+    """Append one flat snapshot of this check run to the history file.
+
+    A history-write failure must not fail the command: warn on stderr and
+    keep going, mirroring the cache-write handling in _print_price_table.
+    """
+    entry = {
+        "prices": dict(prices),
+        "weights_percent": {
+            asset.ticker: asset.weight_percent for asset in report.assets
+        },
+        "drift_points": {asset.ticker: asset.drift_points for asset in report.assets},
+        "cash_percent": report.cash_percent,
+        "breach": breach,
+    }
+    try:
+        append_history(entry, HISTORY_PATH)
+    except OSError as exc:
+        print(
+            f"warning: could not append to history file {HISTORY_PATH}: {exc}",
+            file=sys.stderr,
+        )
+
+
+def _cmd_history(last: int) -> int:
+    if last < 0:
+        print("error: --last must be non-negative", file=sys.stderr)
+        return 1
+
+    entries = load_history(HISTORY_PATH)
+    if not entries:
+        print("No history yet.")
+        return 0
+
+    for entry in reversed(entries[-last:] if last else []):
+        print(_format_history_entry(entry))
     return 0
+
+
+def _format_history_entry(entry: dict) -> str:
+    """One compact history line: timestamp, per-asset weight and signed
+    drift, cash share, and a BREACH marker when the run breached."""
+    parts = [str(entry.get("timestamp", "?"))]
+    weights = entry.get("weights_percent") or {}
+    drifts = entry.get("drift_points") or {}
+    for ticker, weight in weights.items():
+        drift = drifts.get(ticker, 0.0)
+        parts.append(f"{ticker} {weight:.1f}% ({drift:+.1f})")
+    parts.append(f"cash {entry.get('cash_percent', 0.0):.1f}%")
+    line = "  ".join(parts)
+    if entry.get("breach"):
+        line += "  BREACH"
+    return line
 
 
 def _cmd_send_test_alert(config_path: Path) -> int:

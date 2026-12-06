@@ -1,5 +1,6 @@
 """Tests for the `pb` command-line interface (prices stubbed, no network)."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -17,13 +18,14 @@ STALE_AS_OF = "2026-12-03T21:00:00+00:00"
 
 @pytest.fixture
 def stubbed_prices(monkeypatch, tmp_path):
-    """Stub the fetch seam and redirect the cache to a temp file.
+    """Stub the fetch seam and redirect the cache and history to temp paths.
 
     Returns (set_result, cache_path) where set_result(configured by the
     test) is a callable taking (prices, failures) that the stub returns.
     """
     cache_path = tmp_path / "prices.json"
     monkeypatch.setattr(cli, "CACHE_PATH", cache_path)
+    monkeypatch.setattr(cli, "HISTORY_PATH", tmp_path / "history.json")
 
     state = {"prices": {}, "failures": {}}
 
@@ -85,8 +87,10 @@ def recorded_sends(monkeypatch):
 def test_check_with_config_before_subcommand(capsys, stubbed_prices):
     configure, _ = stubbed_prices
     configure({"VTI": 359.90, "VXUS": 92.11}, {})
+    # The placeholder holdings are in breach at these prices, so the
+    # breach-aware exit code applies.
     exit_code = main(["--config", str(PLACEHOLDER_CONFIG), "check"])
-    assert exit_code == 0
+    assert exit_code == 3
     assert "VTI: 70%" in capsys.readouterr().out
 
 
@@ -94,7 +98,7 @@ def test_check_with_config_after_subcommand(capsys, stubbed_prices):
     configure, _ = stubbed_prices
     configure({"VTI": 359.90, "VXUS": 92.11}, {})
     exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
-    assert exit_code == 0
+    assert exit_code == 3
     assert "VTI: 70%" in capsys.readouterr().out
 
 
@@ -121,7 +125,7 @@ def test_check_prints_price_table_with_timestamps(capsys, stubbed_prices):
     exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
     out = capsys.readouterr().out
 
-    assert exit_code == 0
+    assert exit_code == 3  # placeholder holdings breach at these prices
     assert "Prices:" in out
     assert "VTI: $359.90 (as of" in out
     assert "UTC)" in out
@@ -138,7 +142,7 @@ def test_check_falls_back_to_cache_and_marks_stale(capsys, stubbed_prices):
     captured = capsys.readouterr()
     out = captured.out
 
-    assert exit_code == 0
+    assert exit_code == 3  # placeholder holdings breach at these prices
     assert "VTI: $355.00 (stale, cached from 2026-12-03 21:00 UTC)" in out
     assert "VXUS: $90.00 (stale, cached from 2026-12-03 21:00 UTC)" in out
     assert "network down" in captured.err
@@ -153,7 +157,7 @@ def test_check_partial_fetch_failure_warns_but_succeeds(capsys, stubbed_prices):
     captured = capsys.readouterr()
     out = captured.out
 
-    assert exit_code == 0
+    assert exit_code == 3  # placeholder holdings breach at these prices
     assert "VTI: $359.90 (as of" in out
     assert "VXUS: $90.00 (stale, cached from" in out
     assert "warning" in captured.err
@@ -188,7 +192,7 @@ def test_check_survives_cache_write_failure(capsys, stubbed_prices, tmp_path, mo
     exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
     captured = capsys.readouterr()
 
-    assert exit_code == 0
+    assert exit_code == 3  # placeholder holdings breach at these prices
     assert "VTI: $359.90 (as of" in captured.out
     assert "warning" in captured.err
 
@@ -220,7 +224,7 @@ class TestCheckDriftLines:
         exit_code = main(["check", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # ALERT lines mean a breach
         assert "VTI 65.0% (target 70%, drift 5.0 pts — ALERT)" in out
         assert "VXUS 35.0% (target 30%, drift 5.0 pts — ALERT)" in out
 
@@ -234,7 +238,7 @@ class TestCheckDriftLines:
         exit_code = main(["check", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # VTI is 10 pts underweight at these positions
         assert "Cash: 10.0% of portfolio" in out
 
     def test_check_without_positions_prints_underweight_drift(
@@ -249,7 +253,7 @@ class TestCheckDriftLines:
         exit_code = main(["check", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # everything underweight is a breach
         assert "VTI 0.0% (target 70%, drift 70.0 pts — ALERT)" in out
         assert "VXUS 0.0% (target 30%, drift 30.0 pts — ALERT)" in out
 
@@ -384,7 +388,7 @@ class TestPlanCommand:
         exit_code = main(["plan", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # empty portfolio is a breach
         # Every asset is underweight; paycheck splits pro-rata to shortfalls.
         assert "$1,400.00 of this paycheck goes to VTI" in out
         assert "$600.00 of this paycheck goes to VXUS" in out
@@ -407,7 +411,7 @@ class TestPlanCommand:
         exit_code = main(["plan", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # no positions: every target is underweight
         # No positions and no cash: every shortfall is $0, so the plan
         # must split by target weights — never "Nothing to deploy.".
         assert "Nothing to deploy." not in out
@@ -438,7 +442,7 @@ class TestPlanCommand:
         exit_code = main(["plan", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 0
+        assert exit_code == 3  # VTI is heavily overweight here
         assert "$63.04 of this paycheck goes to GSC" in out
         assert "back at" not in out
         assert "VTI still 1.6 pts over" in out
@@ -584,3 +588,223 @@ class TestSendTestAlert:
 
         assert exit_code == 2
         assert "ntfy POST failed" in captured.err
+
+
+class TestBreachExitCodes:
+    """M5: check/plan exit 3 when any asset is at or past the threshold."""
+
+    def test_check_exits_0_when_within_threshold(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "OK)" in out
+
+    def test_check_exits_3_when_drift_exactly_equals_threshold(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        # VTI 67 sh, VXUS 33 sh at $100 => 67%/33% weights => drift of
+        # exactly 3.0 points against a 3-point threshold (>= semantics).
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={"VTI": 67, "VXUS": 33})
+        )
+
+        exit_code = main(["check", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 3
+        assert "drift 3.0 pts — ALERT" in out
+
+    def test_plan_exits_3_on_breach(self, capsys, stubbed_prices, tmp_path):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={"VTI": 65, "VXUS": 35})
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 3
+        assert "Drift:" in out
+
+    def test_config_error_beats_breach(self, capsys, stubbed_prices):
+        # A missing config is a hard error (exit 1), even though the
+        # holdings it would load are themselves in breach.
+        exit_code = main(["check", "--config", "/nonexistent/portfolio.yaml"])
+        captured = capsys.readouterr()
+        assert exit_code == 1
+        assert "not found" in captured.err
+
+    def test_notify_failure_with_breach_returns_2(
+        self, capsys, stubbed_prices, tmp_path, recorded_sends
+    ):
+        recorded_sends.exception = NotifyError("ntfy POST failed: HTTP 503")
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            _holdings_config(positions={"VTI": 65, "VXUS": 35}, ntfy_topic="t"),
+        )
+
+        exit_code = main(["check", "--config", config_path, "--notify"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ALERT" in captured.out
+
+    def test_successful_notify_with_breach_returns_3(
+        self, capsys, stubbed_prices, tmp_path, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            _holdings_config(positions={"VTI": 65, "VXUS": 35}, ntfy_topic="t"),
+        )
+
+        exit_code = main(["check", "--config", config_path, "--notify"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 3
+        assert len(recorded_sends.calls) == 1
+
+
+class TestHistoryAppend:
+    """`pb check` appends one flat entry per run to the history file."""
+
+    def test_check_appends_one_entry_with_documented_keys(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(positions={"VTI": 60, "VXUS": 30}, cash=1_000)
+        )
+
+        exit_code = main(["check", "--config", config_path])
+        assert exit_code == 3  # VTI is 10 pts underweight
+
+        history_path = tmp_path / "history.json"
+        entries = json.loads(history_path.read_text(encoding="utf-8"))
+        assert len(entries) == 1
+        entry = entries[0]
+        assert set(entry) == {
+            "timestamp",
+            "prices",
+            "weights_percent",
+            "drift_points",
+            "cash_percent",
+            "breach",
+        }
+        assert entry["prices"] == {"VTI": 100.0, "VXUS": 100.0}
+        assert entry["weights_percent"] == {"VTI": 60.0, "VXUS": 30.0}
+        assert entry["drift_points"] == pytest.approx({"VTI": -10.0, "VXUS": 0.0})
+        assert entry["cash_percent"] == pytest.approx(10.0)
+        assert entry["breach"] is True
+
+    def test_history_write_failure_warns_and_keeps_exit_code(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+        # A file in the parent slot makes the write impossible.
+        blocker = tmp_path / "blocked"
+        blocker.write_text("not a directory", encoding="utf-8")
+        monkeypatch.setattr(cli, "HISTORY_PATH", blocker / "history.json")
+
+        exit_code = main(["check", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0  # within threshold: unaffected by the warning
+        assert "Drift:" in captured.out
+        assert "warning" in captured.err
+
+
+class TestHistoryCommand:
+    """`pb history` prints recent entries, newest first."""
+
+    def _write_history(self, path: Path, entries: list[dict]) -> None:
+        path.write_text(json.dumps(entries), encoding="utf-8")
+
+    def test_history_prints_entries_newest_first(self, capsys, tmp_path, monkeypatch):
+        history_path = tmp_path / "history.json"
+        self._write_history(
+            history_path,
+            [
+                {
+                    "timestamp": "2026-12-04T18:00:00+00:00",
+                    "weights_percent": {"VTI": 68.2, "VXUS": 30.6},
+                    "drift_points": {"VTI": -1.8, "VXUS": 0.6},
+                    "cash_percent": 1.2,
+                    "breach": False,
+                },
+                {
+                    "timestamp": "2026-12-05T18:00:00+00:00",
+                    "weights_percent": {"VTI": 65.0, "VXUS": 35.0},
+                    "drift_points": {"VTI": -5.0, "VXUS": 5.0},
+                    "cash_percent": 0.0,
+                    "breach": True,
+                },
+            ],
+        )
+        monkeypatch.setattr(cli, "HISTORY_PATH", history_path)
+
+        exit_code = main(["history"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        lines = [line for line in out.splitlines() if line]
+        assert len(lines) == 2
+        assert lines[0] == (
+            "2026-12-05T18:00:00+00:00  VTI 65.0% (-5.0)  VXUS 35.0% (+5.0)  "
+            "cash 0.0%  BREACH"
+        )
+        assert lines[1] == (
+            "2026-12-04T18:00:00+00:00  VTI 68.2% (-1.8)  VXUS 30.6% (+0.6)  "
+            "cash 1.2%"
+        )
+
+    def test_history_without_file_prints_no_history_yet(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr(cli, "HISTORY_PATH", tmp_path / "missing" / "history.json")
+
+        exit_code = main(["history"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "No history yet." in out
+
+    def test_history_last_limits_output_newest_first(self, capsys, tmp_path, monkeypatch):
+        history_path = tmp_path / "history.json"
+        self._write_history(
+            history_path,
+            [
+                {"timestamp": f"2026-12-0{day}T18:00:00+00:00"} for day in range(1, 4)
+            ],
+        )
+        monkeypatch.setattr(cli, "HISTORY_PATH", history_path)
+
+        exit_code = main(["history", "--last", "2"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        lines = [line for line in out.splitlines() if line]
+        assert len(lines) == 2
+        assert "2026-12-03" in lines[0]
+        assert "2026-12-02" in lines[1]
+
+    def test_history_rejects_negative_last(self, capsys, tmp_path, monkeypatch):
+        monkeypatch.setattr(cli, "HISTORY_PATH", tmp_path / "history.json")
+
+        exit_code = main(["history", "--last", "-1"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "non-negative" in captured.err

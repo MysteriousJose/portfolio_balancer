@@ -64,12 +64,17 @@ Drift:
 
 | Code | Meaning |
 |---|---|
-| `0` | Config loaded, every ticker resolved a price (fresh or cached), drift reported. |
+| `0` | Config loaded, every ticker resolved a price (fresh or cached), drift reported, and no asset breached the threshold. |
 | `1` | Config error (missing file, invalid YAML, failed validation) **or** price error: at least one ticker has neither a fresh nor a cached price. The reason is printed to stderr, e.g. `error: No price available for: VXUS — price fetch failed and no cached price exists. ...` |
 | `2` | Notification error (see below). |
+| `3` | Drift breach: at least one asset's **absolute** drift is ≥ `drift_threshold_points` (the `ALERT` condition in the drift table). The report was still printed. |
 
-M5 will make exit codes breach-aware (nonzero on drift breach); today `0` simply
-means "the check ran and had data".
+Exit-code precedence: config/data errors (`1`) beat a breach, and a notification
+failure (`2`) beats a breach. A run that notifies successfully and breaches exits `3`.
+
+Each successful `pb check` run also appends one entry to the local history file
+(`~/.cache/portfolio_balancer/history.json`), viewable with `pb history`. A
+history-write failure only prints a warning on stderr and never changes the exit code.
 
 ## `pb plan`
 
@@ -138,9 +143,42 @@ Edge cases:
 
 | Code | Meaning |
 |---|---|
-| `0` | Plan printed (notification delivered if `--notify`). |
+| `0` | Plan printed (notification delivered if `--notify`), no drift breach. |
 | `1` | Config error, contribution-resolution error (negative `--income`, missing income base), or price error (same resolution rules as `pb check`). |
 | `2` | Notification error (see below). |
+| `3` | Drift breach: at least one asset's **absolute** drift is ≥ `drift_threshold_points` (same rules as `pb check`). Precedence: `1` beats `3`, `2` beats `3`. |
+
+## `pb history`
+
+Prints the most recent check runs recorded by `pb check` in the local history
+file (`~/.cache/portfolio_balancer/history.json`). Offline — no config needed,
+no prices fetched.
+
+```sh
+pb history              # 10 most recent entries, newest first
+pb history --last 30    # 30 entries
+```
+
+Each entry is one compact line: the UTC timestamp, then each asset's effective
+weight with its signed drift in points, then the cash share. A `BREACH` marker
+is appended when that run breached the drift threshold.
+
+```text
+2026-12-05T18:00:00+00:00  VTI 68.2% (-1.8)  VXUS 30.6% (+0.6)  cash 1.2%
+2026-12-04T18:00:00+00:00  VTI 65.0% (-5.0)  VXUS 35.0% (+5.0)  cash 0.0%  BREACH
+```
+
+- `--last N` must be a non-negative integer (default `10`).
+- No history file (or an empty one) prints `No history yet.` and exits `0`.
+- The history file is capped at the 365 most recent entries; a missing or
+  corrupt file is treated as empty.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | History printed (or `No history yet.`). |
+| `1` | Invalid `--last` (negative). |
 
 ## Notifications (ntfy)
 
@@ -167,10 +205,4 @@ header; no SDK, stdlib only). Failures are loud:
 | `send-test-alert` succeeds | `Test alert sent to ntfy topic '<topic>'.`, exit `0` |
 
 Notification failures use exit code `2`, distinguishing them from data/config
-errors (exit `1`).
-
-## Planned commands (not built yet)
-
-| Command | Milestone | Purpose |
-|---|---|---|
-| `pb history` | M5 (optional) | Append each run to a JSON history file; skipped if it drags. |
+errors (exit `1`) and from drift breaches (exit `3`).

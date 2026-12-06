@@ -21,7 +21,7 @@ remainder. Notifications push the report to ntfy via `--notify` and `pb send-tes
 | M2 | Drift math: weights + absolute drift per asset (test-first) | ✅ done |
 | M3 | Rebalance planner: `pb plan` two-line contribution guidance | ✅ done |
 | M4 | ntfy push: `--notify` flag + `pb send-test-alert` | ✅ done |
-| M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | planned |
+| M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
 
 ## Installation
 
@@ -222,6 +222,8 @@ Exit codes:
   resolution error, or a price error (some ticker has neither a fresh nor a cached
   price); the reason is printed to stderr
 - `2` — notification error (`--notify` without `ntfy_topic`, or the ntfy POST failed)
+- `3` — drift breach: at least one asset's absolute drift is at or past the configured
+  threshold, so a scheduled `pb check` / `pb plan` run can react to it
 
 Full CLI reference: [docs/cli.md](docs/cli.md).
 
