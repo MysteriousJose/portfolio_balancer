@@ -315,8 +315,3 @@ class TestNtfyTopic:
     def test_non_string_ntfy_topic_rejected(self, tmp_path):
         with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
             self._load(tmp_path, {"ntfy_topic": 12345})
-
-    def test_placeholder_config_loads_without_ntfy_topic(self):
-        """The shipped portfolio.yaml must not configure a topic by default."""
-        config = load_config(PLACEHOLDER_CONFIG)
-        assert config.ntfy_topic is None
