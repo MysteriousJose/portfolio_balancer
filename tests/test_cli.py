@@ -7,6 +7,7 @@ import yaml
 
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
+from portfolio_balancer.notify import NotifyError
 from portfolio_balancer.state import update_cache
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +59,27 @@ def _holdings_config(**overrides) -> dict:
     }
     section.update(overrides)
     return {"portfolio": section}
+
+
+class _SendRecorder:
+    """Stand-in for cli.send_ntfy_message: records calls, optionally fails."""
+
+    def __init__(self):
+        self.calls: list[tuple[str, str, str]] = []
+        self.exception: Exception | None = None
+
+    def __call__(self, topic, title, body, **kwargs):
+        self.calls.append((topic, title, body))
+        if self.exception is not None:
+            raise self.exception
+
+
+@pytest.fixture
+def recorded_sends(monkeypatch):
+    """Replace the notify send seam so tests never hit the network."""
+    recorder = _SendRecorder()
+    monkeypatch.setattr(cli, "send_ntfy_message", recorder)
+    return recorder
 
 
 def test_check_with_config_before_subcommand(capsys, stubbed_prices):
@@ -441,3 +463,124 @@ class TestPlanCommand:
         captured = capsys.readouterr()
         assert exit_code == 1
         assert "No price available" in captured.err
+
+
+class TestNotifyFlag:
+    """`--notify` pushes the printed report to the configured ntfy topic."""
+
+    def test_check_notify_without_topic_errors_with_exit_2(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["check", "--config", config_path, "--notify"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy_topic" in captured.err
+
+    def test_plan_notify_without_topic_errors_with_exit_2(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["plan", "--config", config_path, "--notify"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy_topic" in captured.err
+
+    def test_check_notify_sends_drift_report(self, capsys, stubbed_prices, tmp_path, recorded_sends):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(ntfy_topic="my-topic")
+        )
+
+        exit_code = main(["check", "--config", config_path, "--notify"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "my-topic"
+        assert title == "Portfolio check"
+        # The same drift text is printed and sent.
+        assert "Drift:" in body
+        assert "VTI 72.0% (target 70%, drift 2.0 pts — OK)" in body
+        assert "VTI 72.0% (target 70%, drift 2.0 pts — OK)" in out
+
+    def test_plan_notify_sends_drift_and_guidance(
+        self, capsys, stubbed_prices, tmp_path, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path, _holdings_config(contribution=500, ntfy_topic="plan-topic")
+        )
+
+        exit_code = main(["plan", "--config", config_path, "--notify"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "plan-topic"
+        assert title == "Portfolio plan"
+        assert "Drift:" in body
+        assert "goes to VXUS" in body
+        assert "goes to VXUS" in out
+
+    def test_notify_send_failure_exits_2(self, capsys, stubbed_prices, tmp_path, recorded_sends):
+        recorded_sends.exception = NotifyError("ntfy POST to https://ntfy.sh/t failed: HTTP 503")
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(tmp_path, _holdings_config(ntfy_topic="t"))
+
+        exit_code = main(["check", "--config", config_path, "--notify"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "HTTP 503" in captured.err
+
+
+class TestSendTestAlert:
+    """`pb send-test-alert` verifies ntfy delivery."""
+
+    def test_send_test_alert_success(self, capsys, stubbed_prices, tmp_path, recorded_sends):
+        config_path = _write_config(tmp_path, _holdings_config(ntfy_topic="my-topic"))
+
+        exit_code = main(["send-test-alert", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "my-topic"
+        assert "Test alert" in title
+        assert "portfolio-balancer" in body
+        assert "Test alert sent" in out
+
+    def test_send_test_alert_without_topic_errors(self, capsys, stubbed_prices, tmp_path):
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["send-test-alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy_topic" in captured.err
+
+    def test_send_test_alert_failure_exits_nonzero(
+        self, capsys, stubbed_prices, tmp_path, recorded_sends
+    ):
+        recorded_sends.exception = NotifyError("ntfy POST failed: name or service not known")
+        config_path = _write_config(tmp_path, _holdings_config(ntfy_topic="t"))
+
+        exit_code = main(["send-test-alert", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy POST failed" in captured.err

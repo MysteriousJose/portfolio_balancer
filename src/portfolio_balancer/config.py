@@ -46,6 +46,9 @@ class PortfolioConfig:
     contribution: Contribution
     positions: dict[str, float]
     cash: float
+    # Optional ntfy topic for `--notify` / `pb send-test-alert`. None when
+    # the key is absent; commands that do not notify must keep working.
+    ntfy_topic: str | None = None
 
 
 def load_config(path: str | Path) -> PortfolioConfig:
@@ -85,7 +88,8 @@ def _validate(path: Path, raw: Any) -> PortfolioConfig:
     threshold = _validate_threshold(path, section.get("drift_threshold_points"))
     contribution = _validate_contribution(path, section)
     positions, cash = _validate_holdings(path, section, targets)
-    return PortfolioConfig(targets, threshold, contribution, positions, cash)
+    ntfy_topic = _validate_ntfy_topic(path, section.get("ntfy_topic"))
+    return PortfolioConfig(targets, threshold, contribution, positions, cash, ntfy_topic)
 
 
 def _checked_number(path: Path, field: str, value: Any, *, positive: bool) -> float:
@@ -139,6 +143,17 @@ def _validate_holdings(
         cash = _checked_number(path, "'cash'", section["cash"], positive=False)
 
     return positions, cash
+
+
+def _validate_ntfy_topic(path: Path, raw: Any) -> str | None:
+    """Validate the optional 'ntfy_topic' key: a non-empty string or absent."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw.strip():
+        raise ConfigError(
+            f"{path}: 'ntfy_topic' must be a non-empty string, got {raw!r}"
+        )
+    return raw
 
 
 def _validate_targets(path: Path, raw: Any) -> dict[str, float]:

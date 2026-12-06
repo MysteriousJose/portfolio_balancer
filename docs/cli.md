@@ -62,10 +62,32 @@ Prices:
 M5 will make exit codes breach-aware (nonzero on drift breach); today `0` simply
 means "the check ran and had data".
 
+## Notifications (ntfy)
+
+Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the
+`portfolio` section of `portfolio.yaml` (any string; anyone who knows it can read
+the topic, so treat it like a capability token).
+
+```sh
+pb check --notify    # prints the report, then pushes the drift table
+pb plan --notify     # prints the report, then pushes drift table + plan guidance
+pb send-test-alert   # sends a short test message to verify delivery
+```
+
+Delivery is a plain HTTP POST to `https://ntfy.sh/<topic>` (title via the `Title`
+header; no SDK, stdlib only). Failures are loud:
+
+| Condition | Behavior |
+|---|---|
+| `--notify` / `send-test-alert` without `ntfy_topic` | `error: ... 'ntfy_topic' ...` on stderr, exit `2` |
+| ntfy returns non-2xx or the network fails | `error: ntfy POST to <url> failed: ...` on stderr, exit `2` |
+| `send-test-alert` succeeds | `Test alert sent to ntfy topic '<topic>'.`, exit `0` |
+
+Notification failures use exit code `2`, distinguishing them from data/config
+errors (exit `1`).
+
 ## Planned commands (not built yet)
 
 | Command | Milestone | Purpose |
 |---|---|---|
 | `pb plan [--income N]` | M3 | Two-line contribution guidance: re-balance line + pro-rata remainder line, dollars primary with share counts parenthetical. |
-| `pb send-test-alert` | M4 | Verify ntfy delivery. |
-| `--notify` flag on `check`/`plan` | M4 | Push the report to an ntfy topic. |

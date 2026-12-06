@@ -6,8 +6,9 @@ import argparse
 import sys
 from pathlib import Path
 
-from .config import ConfigError, load_config
+from .config import ConfigError, PortfolioConfig, load_config
 from .drift import DriftReport, compute_drift
+from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
 from .rebalance import (
     RESTORED_EPSILON_POINTS,
@@ -31,6 +32,11 @@ from .state import (
 CACHE_PATH = DEFAULT_CACHE_PATH
 
 
+# Exit code for notification problems (missing topic, delivery failure),
+# kept distinct from exit 1 (config/data errors).
+NOTIFY_EXIT_CODE = 2
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `pb` console script. Returns a process exit code."""
     # Shared options for the root parser and every subcommand, so --config
@@ -51,10 +57,15 @@ def main(argv: list[str] | None = None) -> int:
         parents=[common],
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
-    subparsers.add_parser(
+    check_parser = subparsers.add_parser(
         "check",
         parents=[common],
         help="Load the config and print a summary of your targets.",
+    )
+    check_parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Push the drift report to the configured ntfy topic after printing.",
     )
     plan_parser = subparsers.add_parser(
         "plan",
@@ -67,16 +78,28 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Override the income base for a percent_of_income contribution.",
     )
+    plan_parser.add_argument(
+        "--notify",
+        action="store_true",
+        help="Push the drift report and plan to the configured ntfy topic after printing.",
+    )
+    subparsers.add_parser(
+        "send-test-alert",
+        parents=[common],
+        help="Send a short test message to the configured ntfy topic.",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
 
     if args.command == "check":
-        return _cmd_check(config_path)
-    return _cmd_plan(config_path, args.income)
+        return _cmd_check(config_path, notify=args.notify)
+    if args.command == "send-test-alert":
+        return _cmd_send_test_alert(config_path)
+    return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
-def _cmd_check(config_path: Path) -> int:
+def _cmd_check(config_path: Path, *, notify: bool) -> int:
     try:
         config = load_config(config_path)
     except ConfigError as exc:
@@ -94,11 +117,15 @@ def _cmd_check(config_path: Path) -> int:
         return 1
 
     report = compute_drift(config.targets, config.positions, prices, config.cash)
-    _print_drift(report, config.drift_threshold_points)
+    drift_text = _format_drift(report, config.drift_threshold_points)
+    print(drift_text)
+
+    if notify:
+        return _push_report(config, "Portfolio check", drift_text)
     return 0
 
 
-def _cmd_plan(config_path: Path, income: float | None) -> int:
+def _cmd_plan(config_path: Path, income: float | None, *, notify: bool) -> int:
     try:
         config = load_config(config_path)
     except ConfigError as exc:
@@ -132,39 +159,87 @@ def _cmd_plan(config_path: Path, income: float | None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    _print_drift(report, config.drift_threshold_points)
-    _print_guidance(plan, prices, config.targets)
+    drift_text = _format_drift(report, config.drift_threshold_points)
+    guidance_text = _format_guidance(plan, prices, config.targets)
+    print(drift_text)
+    print(guidance_text)
+
+    if notify:
+        return _push_report(
+            config,
+            "Portfolio plan",
+            f"{drift_text}\n{guidance_text}",
+        )
     return 0
 
 
-def _print_drift(report: DriftReport, threshold_points: float) -> None:
-    """One drift line per target, then the cash share."""
-    print("Drift:")
+def _cmd_send_test_alert(config_path: Path) -> int:
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    exit_code = _push_report(
+        config,
+        "Test alert",
+        "Test alert from portfolio-balancer: notifications are wired up correctly.",
+    )
+    if exit_code == 0:
+        print(f"Test alert sent to ntfy topic '{config.ntfy_topic}'.")
+    return exit_code
+
+
+def _push_report(config: PortfolioConfig, title: str, body: str) -> int:
+    """Send *body* to the configured ntfy topic; map failures to an exit code.
+
+    Returns 0 on success, NOTIFY_EXIT_CODE when no topic is configured or
+    delivery fails. Never raises: the CLI owns printing.
+    """
+    if not config.ntfy_topic:
+        print(
+            "error: --notify requires an 'ntfy_topic' in the portfolio section "
+            "of your config",
+            file=sys.stderr,
+        )
+        return NOTIFY_EXIT_CODE
+    try:
+        send_ntfy_message(config.ntfy_topic, title, body)
+    except NotifyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return NOTIFY_EXIT_CODE
+    return 0
+
+
+def _format_drift(report: DriftReport, threshold_points: float) -> str:
+    """The drift table as one text block, shared by terminal and ntfy body."""
+    lines = ["Drift:"]
     for asset in report.assets:
         status = "ALERT" if asset.absolute_drift_points >= threshold_points else "OK"
-        print(
+        lines.append(
             f"  {asset.ticker} {asset.weight_percent:.1f}% "
             f"(target {asset.target_percent:g}%, "
             f"drift {asset.absolute_drift_points:.1f} pts \u2014 {status})"
         )
-    print(f"  Cash: {report.cash_percent:.1f}% of portfolio")
+    lines.append(f"  Cash: {report.cash_percent:.1f}% of portfolio")
+    return "\n".join(lines)
 
 
-def _print_guidance(
+def _format_guidance(
     plan: RebalancePlan,
     prices: dict[str, float],
     targets: dict[str, float],
-) -> None:
-    """Print the plan as dollars first, with approximate share counts."""
+) -> str:
+    """The plan as dollars first, with approximate share counts, one text block."""
     split = "/".join(f"{weight:g}" for weight in targets.values())
 
     if not plan.rebalance_buys and not plan.remainder:
-        print("Nothing to deploy.")
-        return
+        return "Nothing to deploy."
 
+    lines = []
     for buy in plan.rebalance_buys:
         restored = f" → portfolio back at {split}." if plan.targets_restored else ""
-        print(
+        lines.append(
             f"${buy.dollars:,.2f} of this paycheck goes to {buy.ticker}"
             f"{restored}"
             f"{_share_suffix(buy.ticker, buy.dollars, prices)}"
@@ -177,7 +252,7 @@ def _print_guidance(
             f"{_share_suffix(allocation.ticker, allocation.dollars, prices)}"
             for allocation in plan.remainder
         )
-        print(
+        lines.append(
             f"Remaining ${remainder_total:,.2f}: invest pro-rata ({parts}) "
             "to maintain the split."
         )
@@ -193,7 +268,9 @@ def _print_guidance(
                 f"{asset.ticker} {word}{asset.absolute_drift_points:.1f} pts {direction}"
             )
         if residual_parts:
-            print("After this contribution: " + ", ".join(residual_parts) + ".")
+            lines.append("After this contribution: " + ", ".join(residual_parts) + ".")
+
+    return "\n".join(lines)
 
 
 def _share_suffix(ticker: str, dollars: float, prices: dict[str, float]) -> str:

@@ -27,3 +27,7 @@ portfolio:
 
   # Cash balance not invested in the targets above. Optional; default 0.
   cash: 0
+
+  # ntfy topic for push notifications (`--notify`, `pb send-test-alert`).
+  # Optional; omit to run without notifications.
+  # ntfy_topic: your-topic-here

@@ -286,3 +286,37 @@ def test_invalid_threshold(tmp_path):
                 {"portfolio": {"targets": {"VTI": 100}, "drift_threshold_points": -1, "contribution": 1}},
             )
         )
+
+
+class TestNtfyTopic:
+    """The optional 'ntfy_topic' key feeds --notify / send-test-alert."""
+
+    def _load(self, tmp_path, raw_portfolio):
+        raw = {"portfolio": {"targets": {"VTI": 100}, "contribution": 1}}
+        raw["portfolio"].update(raw_portfolio)
+        return load_config(_write(tmp_path, raw))
+
+    def test_missing_ntfy_topic_is_fine(self, tmp_path):
+        config = self._load(tmp_path, {})
+        assert config.ntfy_topic is None
+
+    def test_valid_ntfy_topic_accepted(self, tmp_path):
+        config = self._load(tmp_path, {"ntfy_topic": "my-secret-topic"})
+        assert config.ntfy_topic == "my-secret-topic"
+
+    def test_empty_ntfy_topic_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
+            self._load(tmp_path, {"ntfy_topic": ""})
+
+    def test_whitespace_only_ntfy_topic_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
+            self._load(tmp_path, {"ntfy_topic": "   "})
+
+    def test_non_string_ntfy_topic_rejected(self, tmp_path):
+        with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
+            self._load(tmp_path, {"ntfy_topic": 12345})
+
+    def test_placeholder_config_loads_without_ntfy_topic(self):
+        """The shipped portfolio.yaml must not configure a topic by default."""
+        config = load_config(PLACEHOLDER_CONFIG)
+        assert config.ntfy_topic is None

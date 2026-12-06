@@ -10,8 +10,8 @@ in a manual YAML file you update after each trade.
 **Early development.** `pb check` works end-to-end: it loads and validates your
 `portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that
 keeps the command working through network hiccups), and prints the config summary
-plus a price table with as-of timestamps. `pb plan` and notifications are planned,
-not built.
+plus a price table with as-of timestamps. Notifications push the report to ntfy via
+`--notify` and `pb send-test-alert`.
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -19,7 +19,7 @@ not built.
 | M1 | Prices: yfinance quotes with a local JSON cache | ✅ done |
 | M2 | Drift math: weights + absolute drift per asset (test-first) | planned |
 | M3 | Rebalance planner: `pb plan` two-line contribution guidance | planned |
-| M4 | ntfy push: `--notify` flag + `pb send-test-alert` | planned |
+| M4 | ntfy push: `--notify` flag + `pb send-test-alert` | ✅ done |
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | planned |
 
 ## Installation
