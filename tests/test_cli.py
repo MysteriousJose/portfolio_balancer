@@ -1230,7 +1230,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         config_path = self._config(tmp_path)
 
@@ -1373,7 +1373,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         # At equal prices and no cash, share counts equal weight percent,
         # so VTI weight w gives both assets the same 70 - w drift.
@@ -1405,7 +1405,15 @@ class TestAlertCommand:
 
         assert exit_code == 0
         assert len(recorded_sends.calls) == 1
-        assert "VTI: +9.0 pts" not in recorded_sends.calls[0][2]
+        body = recorded_sends.calls[0][2]
+        trade_plan = body.split("Trade plan:", 1)[1]
+        # Firing-asset lines are the only indented lines; guidance text may
+        # mention suppressed tickers, so scope the exclusion to those lines.
+        firing_lines = [
+            line for line in trade_plan.splitlines() if line.startswith("  ")
+        ]
+        assert "VTI: -9.0 pts" in "\n".join(firing_lines)  # firing asset present
+        assert not any("VXUS" in line for line in firing_lines)  # suppressed excluded
         # Worst firing drift is 9 → priority 5 even though VXUS breached.
         assert recorded_sends.kwargs[0]["priority"] == 5
 
@@ -1418,7 +1426,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         # 2 pts off target: inside the 3-pt threshold.
         config_path = self._config(
@@ -1446,7 +1454,7 @@ class TestAlertCommand:
         configure({}, {"VTI": "network down", "VXUS": "network down"})
         cache_path = tmp_path / "prices.json"
         _write_cache(cache_path, {"VTI": 100.0, "VXUS": 100.0})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         config_path = self._config(tmp_path)
 
@@ -1462,7 +1470,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         config_path = self._config(tmp_path)
         recorded_sends.exception = NotifyError("ntfy POST failed: HTTP 503")
@@ -1506,7 +1514,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         raw = _holdings_config(positions={"VTI": 61, "VXUS": 39})
         config_path = _write_config(tmp_path, raw)
@@ -1547,7 +1555,7 @@ class TestAlertCommand:
     ):
         configure, state_path, set_now = alert_env
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
-        _seed_alert_state(state_path, {})
+        _seed_alert_state(state_path, {"VXUS": (8.5, recent)})
         set_now(ALERT_NOW)
         config_path = self._config(tmp_path)
         override_path = tmp_path / "custom_state.json"
