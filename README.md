@@ -46,6 +46,9 @@ python -m venv .venv
 .venv/bin/pip install -e .
 ```
 
+Then create your config: `cp portfolio.example.yaml portfolio.yaml` and edit the
+targets and positions to match your holdings.
+
 To run the tests, install the dev group and use pytest:
 
 ```sh
@@ -115,7 +118,8 @@ error: portfolio.yaml: position ticker 'SPY' is not a target ticker
 error: Config file not found: portfolio.yaml
 ```
 
-The repo's own `portfolio.yaml` ships with placeholder tickers (VTI/VXUS) — replace
+`portfolio.yaml` is gitignored user config — the repo ships
+`portfolio.example.yaml` with placeholder tickers (VTI/VXUS); copy it and replace
 them with your real holdings.
 
 ## Usage

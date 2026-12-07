@@ -15,7 +15,10 @@ from portfolio_balancer.notify import NotifyError
 from portfolio_balancer.state import update_cache
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.yaml"
+# The shipped example config (10 VTI / 20 VXUS) breaches the 3-point drift
+# threshold at the stubbed breach prices used below, mirroring the old
+# repo-tracked portfolio.yaml (which is now gitignored user config).
+PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.example.yaml"
 STALE_AS_OF = "2026-12-03T21:00:00+00:00"
 # Fixed UTC clock for the `pb alert` tests (dedupe windows are pinned).
 ALERT_NOW = datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc)
