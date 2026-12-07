@@ -193,6 +193,33 @@ class TestResolveContribution:
         assert "1,800" in description
         assert "--income" in description
 
+    def test_source_label_replaces_default_override_label(self):
+        # The paycheck path labels its positional amount, not '--income'.
+        amount, description = resolve_contribution(
+            income_override=2000.0,
+            fixed_amount=None,
+            percent_of_income=25.0,
+            default_income=400.0,
+            source_label="paycheck amount",
+        )
+        assert amount == pytest.approx(500.0)
+        assert "paycheck amount" in description
+        assert "--income" not in description
+
+    def test_source_label_ignored_without_override(self):
+        # Without an override the description says 'config income' regardless
+        # of the label.
+        amount, description = resolve_contribution(
+            income_override=None,
+            fixed_amount=None,
+            percent_of_income=25.0,
+            default_income=400.0,
+            source_label="paycheck amount",
+        )
+        assert amount == pytest.approx(100.0)
+        assert "config income" in description
+        assert "paycheck amount" not in description
+
     def test_config_income_used_without_override(self):
         amount, description = resolve_contribution(
             income_override=None,

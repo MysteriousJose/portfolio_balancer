@@ -909,6 +909,9 @@ class TestPaycheckCommand:
         assert exit_code == 0
         assert "Deploying $500.00" in out
         assert "$2,000.00 income" in out
+        # #13: the source label reflects the paycheck amount, not "--income override"
+        assert "paycheck amount" in out
+        assert "--income override" not in out
 
     def test_paycheck_rejects_non_positive_amount(
         self, capsys, stubbed_prices, tmp_path, monkeypatch
@@ -1031,6 +1034,57 @@ class TestPaycheckCommand:
 
         assert exit_code == 3  # breach exit code, same as plan
         assert "Deploying $25.00" in out
+
+    def _write_notify_config(self, tmp_path: Path) -> Path:
+        """Percent-income config plus an ntfy topic, for --notify tests."""
+        path = tmp_path / "portfolio.yaml"
+        path.write_text(
+            _PERCENT_INCOME_CONFIG_TEXT.replace(
+                "  cash: 0\n", "  cash: 0\n  ntfy_topic: paycheck-topic\n"
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def test_paycheck_notify_sends_drift_and_guidance(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "n")
+        config_path = self._write_notify_config(tmp_path)
+
+        exit_code = main(
+            ["paycheck", "2000", "--config", str(config_path), "--notify"]
+        )
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "paycheck-topic"
+        assert title == "Portfolio plan"
+        # The pushed body carries both the drift table and the plan guidance.
+        assert "Drift:" in body
+        assert "goes to VXUS" in body
+        # The same guidance line is printed locally.
+        assert "goes to VXUS" in out
+
+    def test_paycheck_notify_send_failure_exits_2(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        recorded_sends.exception = NotifyError("ntfy POST failed: HTTP 503")
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "n")
+        config_path = self._write_notify_config(tmp_path)
+
+        exit_code = main(
+            ["paycheck", "2000", "--config", str(config_path), "--notify"]
+        )
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "HTTP 503" in captured.err
 
 
 class TestAlertCommand:

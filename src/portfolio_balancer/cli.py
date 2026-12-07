@@ -274,6 +274,7 @@ def _cmd_paycheck(config_path: Path, paycheck_amount: float, *, notify: bool) ->
             fixed_amount=config.contribution.amount,
             percent_of_income=config.contribution.percent_of_income,
             default_income=config.contribution.income,
+            source_label="paycheck amount",
         )
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
