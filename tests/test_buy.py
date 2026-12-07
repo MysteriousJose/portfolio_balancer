@@ -8,7 +8,12 @@ import yaml
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
 from portfolio_balancer.config import load_config
-from portfolio_balancer.record import PortfolioEditError, _format_dollars, record_purchase
+from portfolio_balancer.record import (
+    PortfolioEditError,
+    _format_dollars,
+    record_cash_increment,
+    record_purchase,
+)
 from portfolio_balancer.state import update_cache
 
 STALE_AS_OF = "2026-12-03T21:00:00+00:00"
@@ -612,3 +617,80 @@ class TestBuyYamlOutput:
         section = raw["portfolio"]
         assert section["positions"]["VTI"] == pytest.approx(9.429)
         assert section["cash"] == pytest.approx(700)
+
+
+class TestRecordCashIncrement:
+    """`record_cash_increment` adds dollars to the cash line (issue #22)."""
+
+    def test_increment_updates_cash_preserving_comments(self, tmp_path):
+        config_path = _write(
+            tmp_path,
+            """\
+# A config whose comments must survive the cash edit.
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  # Cash balance not invested in the targets above.
+  cash: 1000  # checking account
+""",
+        )
+
+        edit = record_cash_increment(config_path, 2000)
+
+        assert edit.previous_cash == pytest.approx(1000)
+        assert edit.new_cash == pytest.approx(3000)
+        updated = config_path.read_text(encoding="utf-8")
+        assert "cash: 3000  # checking account" in updated
+        assert "# A config whose comments must survive the cash edit." in updated
+        assert "# Cash balance not invested in the targets above." in updated
+        assert "VTI: 6.429" in updated
+
+    def test_increment_rounds_to_two_decimals(self, tmp_path):
+        config_path = _write(tmp_path, "portfolio:\n  cash: 1000.00\n")
+
+        edit = record_cash_increment(config_path, 0.456)
+
+        assert edit.previous_cash == pytest.approx(1000)
+        assert edit.new_cash == pytest.approx(1000.46)
+        assert "cash: 1000.46\n" in config_path.read_text(encoding="utf-8")
+
+    def test_increment_without_cash_line_leaves_file_untouched(self, tmp_path):
+        text = """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+"""
+        config_path = _write(tmp_path, text)
+
+        edit = record_cash_increment(config_path, 500)
+
+        assert edit.previous_cash is None
+        assert edit.new_cash is None
+        assert config_path.read_text(encoding="utf-8") == text
+
+    def test_increment_rejects_duplicate_cash_keys(self, tmp_path):
+        # Same unsafe-edit conventions as record_purchase: a repeated
+        # section-level key is an explicit error, never a silent edit.
+        text = """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  cash: 1000
+  cash: 900
+"""
+        config_path = _write(tmp_path, text)
+
+        with pytest.raises(PortfolioEditError, match="'cash' appears 2 times"):
+            record_cash_increment(config_path, 500)
+
+        assert config_path.read_text(encoding="utf-8") == text

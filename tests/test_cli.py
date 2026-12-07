@@ -10,8 +10,9 @@ import yaml
 
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
-from portfolio_balancer.config import load_config
+from portfolio_balancer.config import ConfigError, load_config
 from portfolio_balancer.notify import NotifyError
+from portfolio_balancer.record import PortfolioEditError
 from portfolio_balancer.state import update_cache
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -980,6 +981,11 @@ def _raise_os_error(*_args) -> None:
     raise OSError("read-only filesystem")
 
 
+def _raise_portfolio_edit_error(*_args) -> None:
+    """Stand-in for record_cash_increment that always fails the edit."""
+    raise PortfolioEditError("cannot edit the cash line")
+
+
 # A config written as raw text so the paycheck tests keep comments intact.
 _PERCENT_INCOME_CONFIG_TEXT = """# Target 70/30 split; income drives the paycheck contribution.
 portfolio:
@@ -1212,6 +1218,67 @@ class TestPaycheckCommand:
 
         assert exit_code == 2
         assert "HTTP 503" in captured.err
+
+    def test_paycheck_yes_updates_income_and_cash(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        # #22: the yes path also adds the paycheck to the cash line.
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "y")
+        config_path = self._write_percent_income_config(tmp_path)
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert "Cash: $0.00 → $2,000.00" in captured.out
+        text = config_path.read_text(encoding="utf-8")
+        assert "  cash: 2000\n" in text
+        # The income line is still rewritten, comments and layout preserved.
+        assert "  income: 2000  # current income\n" in text
+        config = load_config(config_path)
+        assert config.contribution.income == 2000.0
+        assert config.cash == pytest.approx(2000.0)
+
+    def test_paycheck_yes_without_cash_line_leaves_cash_alone(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "y")
+        text = _PERCENT_INCOME_CONFIG_TEXT.replace("  cash: 0\n", "")
+        config_path = tmp_path / "portfolio.yaml"
+        config_path.write_text(text, encoding="utf-8")
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        # The 'Cash: $prev → $new' line only prints when a cash line exists.
+        assert "Cash: $" not in captured.out
+        updated = config_path.read_text(encoding="utf-8")
+        assert "cash" not in updated
+        # The income update still happened.
+        assert "  income: 2000  # current income\n" in updated
+
+    def test_paycheck_cash_edit_failure_warns_and_keeps_exit_code(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._stub_input(monkeypatch, "y")
+        config_path = self._write_percent_income_config(tmp_path)
+        # Fail the cash edit at its seam; the income update must survive.
+        monkeypatch.setattr(cli, "record_cash_increment", _raise_portfolio_edit_error)
+
+        exit_code = main(["paycheck", "2000", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert f"warning: could not update cash in {config_path}" in captured.err
+        text = config_path.read_text(encoding="utf-8")
+        assert "  income: 2000  # current income\n" in text
 
 
 class TestAlertCommand:
@@ -1660,3 +1727,66 @@ class TestAlertCommand:
 
         assert exit_code == 1
         assert "not found" in captured.err
+
+
+class TestAlertConfigErrorHistory:
+    """Issue #24: a config failure still records exactly one error history
+    record (like the no-price path), and dry runs still write nothing."""
+
+    @staticmethod
+    def _invalid_config(tmp_path: Path) -> Path:
+        """A config that exists but fails YAML parsing (ConfigError on load)."""
+        path = tmp_path / "portfolio.yaml"
+        path.write_text("portfolio: {invalid yaml\n", encoding="utf-8")
+        return path
+
+    def test_alert_config_error_writes_one_error_history_record(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._invalid_config(tmp_path)
+        expected_error = None
+        try:
+            load_config(config_path)
+        except ConfigError as exc:
+            expected_error = str(exc)
+        assert expected_error is not None
+
+        exit_code = main(["alert", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "error:" in captured.err
+        assert recorded_sends.calls == []
+        entries = _load_history(tmp_path)
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry["status"] == "error"
+        assert entry["error"] == expected_error
+        # No drift snapshot keys: the run failed before drift was computed.
+        assert entry["prices"] == {}
+        assert entry["breach"] is False
+        assert set(entry) == {"timestamp", "prices", "breach", "status", "error"}
+        # `pb history` must stay compatible with the snapshot-less record.
+        assert main(["history"]) == 0
+
+    def test_alert_dry_run_config_error_writes_no_history(
+        self, capsys, alert_env, tmp_path, recorded_sends
+    ):
+        configure, state_path, set_now = alert_env
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        _seed_alert_state(state_path, {})
+        set_now(ALERT_NOW)
+        config_path = self._invalid_config(tmp_path)
+
+        exit_code = main(["alert", "--dry-run", "--config", str(config_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "error:" in captured.err
+        assert recorded_sends.calls == []
+        # Dry runs never write history, even when they fail.
+        assert not (tmp_path / "history.json").exists()

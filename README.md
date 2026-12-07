@@ -13,7 +13,7 @@ command working through network hiccups), and prints your targets, a price table
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
 exact dollars into underweights to restore the targets, plus a pro-rata split of any
 remainder. `pb paycheck <amount>` plans one paycheck by amount and can persist it as
-your income base. `pb buy` records a trade you made by adding the shares to your
+your income base, adding the amount to your cash line. `pb buy` records a trade you made by adding the shares to your
 holdings and decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
 `pb alert` is the nightly job: it checks for drift breaches and pings ntfy at most
 once per breach, deduped per asset (14-day window or 1-point drift growth).
@@ -198,11 +198,15 @@ $743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
 Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
 Set income in portfolio.yaml to $2,000.00? [y/N] y
 Updated income in portfolio.yaml to $2,000.00.
+Cash: $1,000.00 → $3,000.00
 ```
 
 Requires a `percent_of_income` contribution in the config and a positive amount.
 Declining the prompt (or running non-interactively, e.g. from cron) skips the
 update silently; a failed save only warns and never changes the exit code.
+Answering yes also adds the paycheck amount to the `cash:` line when the file
+has one (the `Cash: $prev → $new` line above); with no `cash:` line, cash is
+left alone.
 
 ### `pb buy`
 

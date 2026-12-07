@@ -153,7 +153,8 @@ Edge cases:
 One-paycheck run: prints the plan exactly like `pb plan`, but the contribution is
 `percent_of_income`% of the **command-line amount** instead of the config's income
 base. After the plan prints, it offers to persist that amount as the config's
-`income` so the next plain `pb plan` uses it.
+`income` so the next plain `pb plan` uses it, and adds the amount to the config's
+`cash:` line when the file has one.
 
 ```sh
 pb paycheck 2000
@@ -178,11 +179,15 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
 
 - `y`/`yes`: the `income:` line in the config is rewritten in place (line-based,
   comments and layout preserved), then `Updated income in portfolio.yaml to
-  $2,000.00.` prints.
+  $2,000.00.` prints. The paycheck amount is then **added to the `cash:` line**
+  when the file has one (same line-based edit; `pb buy` does the reverse), and
+  `Cash: $1,000.00 → $3,000.00` prints; with no `cash:` line, cash is left alone.
 - Any other answer, EOF, or Ctrl-C (including non-interactive runs like cron or
   piped stdin) skips the update silently.
 - A failed save prints `warning: could not update income in ...` on stderr and
-  never changes the exit code — the plan itself already printed.
+  never changes the exit code — the plan itself already printed. A failed cash
+  edit warns the same way (`warning: could not update cash in ...`) and never
+  changes the exit code, even though the income line was already updated.
 
 ### Exit codes
 

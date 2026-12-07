@@ -52,6 +52,17 @@ _POSITION_ENTRY = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class CashIncrementEdit:
+    """Summary of what record_cash_increment wrote, for the CLI confirmation.
+
+    Both fields are None when the file has no cash line (cash is left alone).
+    """
+
+    previous_cash: float | None
+    new_cash: float | None
+
+
 def record_purchase(
     path: Path,
     ticker: str,
@@ -154,6 +165,51 @@ def record_purchase(
         previous_cash=previous_cash,
         new_cash=new_cash,
     )
+
+
+def record_cash_increment(path: Path, dollars: float) -> CashIncrementEdit:
+    """Add *dollars* to the ``cash:`` line in *path* (issue #22).
+
+    Mirrors the cash half of record_purchase: the file is edited line-by-line
+    so comments and formatting survive, the new value is
+    ``previous + dollars`` rounded to two decimals, and a missing ``cash:``
+    line leaves the file alone (reported as None/None). Any edit the line
+    editor cannot handle safely — duplicate section keys, unsupported
+    section shape, unreadable or unwritable file — raises
+    PortfolioEditError before anything is written.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PortfolioEditError(f"Cannot read {path} for editing: {exc}") from exc
+
+    lines = text.splitlines(keepends=True)
+    section_start, section_end = _find_portfolio_section(lines, path)
+    section_indent = _section_indent(lines, section_start, section_end)
+    if section_indent is None:
+        raise PortfolioEditError(
+            f"{path}: 'portfolio' section is empty; nothing to edit"
+        )
+    _reject_duplicate_section_keys(lines, section_start, section_end, section_indent, path)
+
+    cash = _find_cash_line(lines, section_start, section_end, section_indent, path)
+    if cash is None:
+        # No cash line: leave the file alone entirely, like record_purchase.
+        return CashIncrementEdit(previous_cash=None, new_cash=None)
+
+    previous_cash = cash.value
+    new_cash = round(previous_cash + dollars, 2)
+    lines[cash.index] = (
+        f"{cash.indent}cash: {_format_dollars(new_cash)}{cash.tail}"
+        f"{_line_ending(lines[cash.index])}"
+    )
+
+    try:
+        path.write_text("".join(lines), encoding="utf-8")
+    except OSError as exc:
+        raise PortfolioEditError(f"Cannot write {path}: {exc}") from exc
+
+    return CashIncrementEdit(previous_cash=previous_cash, new_cash=new_cash)
 
 
 @dataclass(frozen=True)

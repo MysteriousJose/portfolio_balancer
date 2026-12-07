@@ -23,7 +23,7 @@ from .drift import AssetDrift, DriftReport, compute_drift
 from .history import DEFAULT_HISTORY_PATH, append_history, load_history
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
-from .record import PortfolioEditError, record_purchase
+from .record import PortfolioEditError, record_cash_increment, record_purchase
 from .rebalance import (
     RESTORED_EPSILON_POINTS,
     RebalancePlan,
@@ -312,6 +312,19 @@ def _offer_income_update(config_path: Path, paycheck_amount: float) -> None:
         )
         return
     print(f"Updated income in {config_path} to ${paycheck_amount:,.2f}.")
+    # #22: the paycheck also lands in the cash line, when the file has one.
+    try:
+        cash_edit = record_cash_increment(config_path, paycheck_amount)
+    except PortfolioEditError as exc:
+        print(
+            f"warning: could not update cash in {config_path}: {exc}",
+            file=sys.stderr,
+        )
+        return
+    if cash_edit.previous_cash is not None:
+        print(
+            f"Cash: ${cash_edit.previous_cash:,.2f} \u2192 ${cash_edit.new_cash:,.2f}"
+        )
 
 
 def _run_plan(
@@ -541,6 +554,10 @@ def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) ->
         config = load_config(config_path)
     except ConfigError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        # #24: even a config failure records the run, mirroring the
+        # no-price path below (report=None omits the snapshot keys).
+        if not dry_run:
+            _append_alert_history(None, {}, False, status="error", error=str(exc))
         return 1
 
     state_path = alert_state if alert_state is not None else ALERT_STATE_PATH
