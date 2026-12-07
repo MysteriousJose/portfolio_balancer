@@ -415,56 +415,17 @@ def _cmd_buy(config_path: Path, ticker: str, amount: float) -> int:
 
 
 def _resolve_buy_price(ticker: str) -> float | None:
-    """Resolve one ticker's price: fresh fetch first, cache as fallback.
+    """Resolve one ticker's price through the shared fetch/cache/resolve flow.
 
-    Mirrors _print_price_table's fetch/update/resolve flow for a single
-    ticker (only the bought ticker is fetched — no other targets needed).
-    Returns the price, or None after printing the reason to stderr when
-    neither a fresh nor a cached price exists.
+    Reuses _resolve_and_print_prices (the same flow `pb check`/`plan`/`alert`
+    use) for the single bought ticker, then rejects the non-positive prices
+    that the shared flow itself would accept. Returns the price, or None
+    after an error has been printed to stderr.
     """
-    fresh_prices, failures = fetch_prices_best_effort([ticker])
-
-    timestamp = utc_now_iso()
-    try:
-        if fresh_prices:
-            cache = update_cache(fresh_prices, CACHE_PATH, as_of=timestamp)
-        else:
-            cache = load_cache(CACHE_PATH)
-    except CacheError as exc:
-        # A cache-write failure must not fail the command: a fresh price
-        # was still fetched. Warn and fall back to disk.
-        print(f"warning: {exc}", file=sys.stderr)
-        cache = load_cache(CACHE_PATH)
-
-    fresh_entries = {
-        symbol: PriceEntry(price=price, as_of=timestamp)
-        for symbol, price in fresh_prices.items()
-    }
-    if failures:
-        source = "using cached price" if ticker in cache else "no price available"
-        print(
-            f"warning: could not fetch fresh price for {ticker} "
-            f"({failures[ticker]}); {source}",
-            file=sys.stderr,
-        )
-
-    try:
-        resolved = resolve_prices([ticker], fresh_entries, cache)
-    except PriceUnavailableError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+    resolved = _resolve_and_print_prices([ticker])
+    if resolved is None:
         return None
-
     entry = resolved[0]
-    print("Prices:")
-    if entry.stale:
-        print(
-            f"  {entry.ticker}: ${entry.price:,.2f} "
-            f"(stale, cached from {format_as_of(entry.as_of)})"
-        )
-    else:
-        print(
-            f"  {entry.ticker}: ${entry.price:,.2f} (as of {format_as_of(entry.as_of)})"
-        )
     if entry.price <= 0:
         print(
             f"error: no usable price for {ticker} (got ${entry.price:,.2f})",
@@ -829,8 +790,8 @@ def _push_report(config: PortfolioConfig, title: str, body: str) -> int:
     """
     if not config.ntfy_topic:
         print(
-            "error: --notify requires an 'ntfy_topic' in the portfolio section "
-            "of your config",
+            "error: notifications require an 'ntfy_topic' in the portfolio "
+            "section of your config",
             file=sys.stderr,
         )
         return NOTIFY_EXIT_CODE
@@ -961,6 +922,16 @@ def _resolve_and_print_prices(tickers: list[str]) -> list[ResolvedPrice] | None:
         resolved = resolve_prices(tickers, fresh_entries, cache)
     except PriceUnavailableError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        # A cache file that exists but yields no entries is unreadable or
+        # corrupt (load_cache swallows those failures). Point it out; a
+        # readable cache with entries for other tickers is not corrupt, so
+        # the emptiness check keeps the hint off that case and off a
+        # missing file.
+        if CACHE_PATH.is_file() and not cache:
+            print(
+                f"note: a cache file exists at {CACHE_PATH} but could not be read",
+                file=sys.stderr,
+            )
         return None
 
     print("Prices:")

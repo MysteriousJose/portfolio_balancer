@@ -68,6 +68,29 @@ def _holdings_config(**overrides) -> dict:
     return {"portfolio": section}
 
 
+def _percent_income_config(**overrides) -> dict:
+    """On-target 70/30 config with percent_of_income, for `pb paycheck` runs.
+
+    `pb paycheck` requires percent_of_income; pass ntfy_topic=... in
+    *overrides* to configure a topic (none by default).
+    """
+    section = {
+        "targets": {"VTI": 70, "VXUS": 30},
+        "drift_threshold_points": 3,
+        "percent_of_income": 25,
+        "income": 400,
+        "positions": {"VTI": 70, "VXUS": 30},
+        "cash": 0,
+    }
+    section.update(overrides)
+    return {"portfolio": section}
+
+
+def _eof_input(*_args) -> str:
+    """Stand-in for input() that simulates non-interactive stdin (EOF)."""
+    raise EOFError
+
+
 class _SendRecorder:
     """Stand-in for cli.send_ntfy_message: records calls, optionally fails."""
 
@@ -233,6 +256,69 @@ def test_check_survives_cache_write_failure(capsys, stubbed_prices, tmp_path, mo
     assert exit_code == 3  # placeholder holdings breach at these prices
     assert "VTI: $359.90 (as of" in captured.out
     assert "warning" in captured.err
+
+
+class TestPriceUnavailableCacheHint:
+    """The hard price failure gains a 'cache file ... could not be read'
+    hint only when a cache file exists at CACHE_PATH but yields no entries
+    (unreadable or corrupt); a missing or readable-but-incomplete cache
+    gets no hint."""
+
+    def test_check_corrupt_cache_file_gets_hint(self, capsys, stubbed_prices):
+        configure, cache_path = stubbed_prices
+        cache_path.write_text("{not json", encoding="utf-8")
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+
+        exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "No price available" in captured.err
+        assert (
+            f"note: a cache file exists at {cache_path} but could not be read"
+            in captured.err
+        )
+
+    def test_check_without_cache_file_gets_no_hint(self, capsys, stubbed_prices):
+        configure, cache_path = stubbed_prices
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+        assert not cache_path.exists()
+
+        exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "note: a cache file exists" not in captured.err
+
+    def test_check_readable_cache_missing_one_ticker_gets_no_hint(
+        self, capsys, stubbed_prices
+    ):
+        configure, cache_path = stubbed_prices
+        _write_cache(cache_path, {"VTI": 355.0})
+        configure({}, {"VTI": "no data", "VXUS": "no data"})
+
+        exit_code = main(["check", "--config", str(PLACEHOLDER_CONFIG)])
+        captured = capsys.readouterr()
+
+        # VTI resolves from the cache; VXUS has neither fresh nor cached.
+        assert exit_code == 1
+        assert "note: a cache file exists" not in captured.err
+
+    def test_buy_corrupt_cache_file_gets_hint(self, capsys, stubbed_prices, tmp_path):
+        configure, cache_path = stubbed_prices
+        cache_path.write_text("{not json", encoding="utf-8")
+        configure({}, {"VTI": "no data"})
+        config_path = _write_config(tmp_path, _holdings_config())
+
+        exit_code = main(["buy", "VTI", "100", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "No price available" in captured.err
+        assert (
+            f"note: a cache file exists at {cache_path} but could not be read"
+            in captured.err
+        )
 
 
 class TestCheckDriftLines:
@@ -521,7 +607,7 @@ class TestNotifyFlag:
         captured = capsys.readouterr()
 
         assert exit_code == 2
-        assert "ntfy_topic" in captured.err
+        assert "notifications require an 'ntfy_topic'" in captured.err
 
     def test_plan_notify_without_topic_errors_with_exit_2(
         self, capsys, stubbed_prices, tmp_path
@@ -534,7 +620,42 @@ class TestNotifyFlag:
         captured = capsys.readouterr()
 
         assert exit_code == 2
-        assert "ntfy_topic" in captured.err
+        assert "notifications require an 'ntfy_topic'" in captured.err
+
+    def test_paycheck_notify_without_topic_errors_with_exit_2(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        monkeypatch.setattr(builtins, "input", _eof_input)
+        config_path = _write_config(tmp_path, _percent_income_config())
+
+        exit_code = main(["paycheck", "2000", "--config", config_path, "--notify"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "notifications require an 'ntfy_topic'" in captured.err
+
+    def test_paycheck_notify_sends_plan_report(
+        self, capsys, stubbed_prices, tmp_path, recorded_sends, monkeypatch
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        monkeypatch.setattr(builtins, "input", _eof_input)
+        config_path = _write_config(
+            tmp_path, _percent_income_config(ntfy_topic="paycheck-topic")
+        )
+
+        exit_code = main(["paycheck", "2000", "--config", config_path, "--notify"])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "paycheck-topic"
+        assert title == "Portfolio plan"
+        assert "Drift:" in body
+        assert "Deploying $500.00" in out
 
     def test_check_notify_sends_drift_report(self, capsys, stubbed_prices, tmp_path, recorded_sends):
         configure, _ = stubbed_prices
@@ -613,7 +734,10 @@ class TestSendTestAlert:
         captured = capsys.readouterr()
 
         assert exit_code == 2
-        assert "ntfy_topic" in captured.err
+        # The message is command-agnostic: this command has no --notify flag,
+        # so the error must not mention one.
+        assert "notifications require an 'ntfy_topic'" in captured.err
+        assert "--notify" not in captured.err
 
     def test_send_test_alert_failure_exits_nonzero(
         self, capsys, stubbed_prices, tmp_path, recorded_sends
