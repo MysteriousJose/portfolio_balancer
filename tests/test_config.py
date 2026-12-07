@@ -8,7 +8,7 @@ import yaml
 from portfolio_balancer.config import ConfigError, load_config, update_income
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.yaml"
+PLACEHOLDER_CONFIG = REPO_ROOT / "portfolio.example.yaml"
 
 
 def _write(tmp_path: Path, raw: object) -> Path:
@@ -21,7 +21,7 @@ def _write(tmp_path: Path, raw: object) -> Path:
 
 
 def test_placeholder_config_loads():
-    """The shipped portfolio.yaml must load faithfully.
+    """The shipped portfolio.example.yaml must load faithfully.
 
     Contract (format-agnostic): whatever the file declares — fixed
     contribution OR percent_of_income + income — load_config() must
@@ -268,7 +268,7 @@ class TestHoldings:
             self._load(tmp_path, {"cash": "lots"})
 
     def test_placeholder_config_declares_valid_holdings(self):
-        """The shipped portfolio.yaml must carry positions consistent with targets."""
+        """The shipped portfolio.example.yaml must carry positions consistent with targets."""
         raw = yaml.safe_load(PLACEHOLDER_CONFIG.read_text())["portfolio"]
         config = load_config(PLACEHOLDER_CONFIG)
         positions = raw.get("positions", raw.get("holdings", {})) or {}
@@ -316,6 +316,31 @@ class TestNtfyTopic:
         with pytest.raises(ConfigError, match="'ntfy_topic' must be a non-empty string"):
             self._load(tmp_path, {"ntfy_topic": 12345})
 
+    @pytest.mark.parametrize(
+        "bad_topic",
+        [
+            "my topic",  # space
+            "my\tsecret",  # tab
+            "topic\n",  # trailing newline
+            "topic\x00",  # control character
+            "topic/slash",  # URL path separator
+            "topic?query",  # URL query marker
+            "top%20ic",  # percent-encoding is not a literal topic
+            "caf\u00e9-topic",  # non-ASCII
+        ],
+    )
+    def test_topic_with_invalid_characters_rejected(self, tmp_path, bad_topic):
+        with pytest.raises(ConfigError, match="URL-safe characters"):
+            self._load(tmp_path, {"ntfy_topic": bad_topic})
+
+    @pytest.mark.parametrize(
+        "good_topic",
+        ["my-secret-topic", "alerts.prod_1", "topic~name", "A1b2C3"],
+    )
+    def test_url_safe_topics_accepted(self, tmp_path, good_topic):
+        config = self._load(tmp_path, {"ntfy_topic": good_topic})
+        assert config.ntfy_topic == good_topic
+
 
 class TestUpdateIncome:
     """update_income rewrites the `income:` line in place, preserving formatting."""
@@ -351,6 +376,29 @@ class TestUpdateIncome:
         path = self._write(tmp_path)
         update_income(path, 2250.5)
         assert "income: 2250.5" in path.read_text(encoding="utf-8")
+
+    def test_more_than_six_significant_digits_round_trip(self, tmp_path):
+        """'#14: '%g' truncated 1234567.89 to '1.23457e+06'; the rewrite must
+        keep full precision so the file matches the confirmed paycheck amount.
+        """
+        path = self._write(tmp_path)
+        update_income(path, 1234567.89)
+        text = path.read_text(encoding="utf-8")
+        assert "income: 1234567.89" in text
+        assert "e+06" not in text
+        assert load_config(path).contribution.income == 1234567.89
+
+    def test_full_double_precision_value_round_trips(self, tmp_path):
+        value = 1234567.8901234567  # 17 significant digits; '%g' would truncate
+        path = self._write(tmp_path)
+        update_income(path, value)
+        assert load_config(path).contribution.income == value
+
+    def test_integer_valued_float_stays_plain(self, tmp_path):
+        """2000.0 must render as '2000', not '2000.0' or exponent notation."""
+        path = self._write(tmp_path)
+        update_income(path, 2000.0)
+        assert "income: 2000  # keep this comment" in path.read_text(encoding="utf-8")
 
     def test_raises_when_no_income_line(self, tmp_path):
         path = self._write(
