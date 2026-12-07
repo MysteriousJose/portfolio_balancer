@@ -265,6 +265,42 @@ Cash: $1,000.00 → $750.00
 | `0` | Purchase recorded, config edited and re-validated. |
 | `1` | Non-positive or non-finite amount, config error, ticker not in `targets`, or no price available (fresh or cached). The config file is left untouched. |
 
+## `pb alert`
+
+The nightly drift check: sends at most one ntfy message when a breach earns it,
+and stays silent otherwise. Unlike `check`/`plan`, a successful run never exits
+`3` — alerting is the job, not a side effect.
+
+An asset alerts when its **absolute** drift is at or past `drift_threshold_points`
+and one of (see `alerting.py`): it has never alerted before; at least 14 days have
+passed since its last alert; or its drift grew by at least 1 point since the drift
+recorded at the last alert. The ntfy priority scales with the worst firing breach
+(3/4/5 at 1x/2x/3x the threshold).
+
+```sh
+pb alert                    # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run          # print per-asset ALERT/suppress decisions; send and write nothing
+pb alert --alert-state PATH # use a different alert-state file for this run only
+```
+
+- Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json` and
+  are written only after a successful send, so a failed delivery retries the next
+  night.
+- The message body is the drift table plus a trade-plan summary; every non-dry-run
+  appends one record to the history file with a `status` key (`ok`/`error`).
+- A firing alert needs `ntfy_topic` in the config; `pb alert --dry-run` works
+  without it.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Any successful run — no breach, breaches suppressed by dedupe, or an alert sent. |
+| `1` | Config error, price error (same resolution rules as `pb check`), or an alert-state file error. The reason is printed to stderr. |
+| `2` | A firing alert with no `ntfy_topic` configured, or the ntfy POST failed. |
+
+Never exits `3`: a fired or suppressed alert is a successful run.
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

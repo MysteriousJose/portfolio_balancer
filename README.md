@@ -262,11 +262,6 @@ fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.js
 recording each ticker's last known price and the UTC timestamp it was observed. If a
 fetch fails, the cached price is used instead and explicitly marked `stale`:
 
-Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
-fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
-recording each ticker's last known price and the UTC timestamp it was observed. If a
-fetch fails, the cached price is used instead and explicitly marked `stale`:
-
 ```sh
 Prices:
   VTI: $359.90 (as of 2026-12-05 15:21 UTC)
@@ -326,9 +321,10 @@ The plan (see `PLAN.md` for the full version) settles on:
   a re-balance line (exact dollars into underweights to restore targets) plus a remainder
   line (surplus invested pro-rata to target weights to maintain the split). If income is
   less than needed, all of it goes to underweights and residual drift is shown.
-- **v1 limitations**: manual holdings (broker import is v2), no autonomous alerts
-  (run `pb check --notify` / `pb plan --notify` yourself; scheduled alerting is v2),
-  run manually until homelab cron in v2.
-- **v2 backlog**: nightly cron + real alerting with a 14-days-or-+1pt dedupe rule,
-  broker CSV/API holdings import, relative drift, Stooq price fallback, dividends and
-  tax-lot-aware selling — all deferred until they become real needs.
+- **v1 limitations**: manual holdings (broker import is v2); `pb alert` handles the
+  dedupe-gated nightly alerting itself, but scheduling is still on you — point cron at
+  it until the homelab automation lands in v2.
+- **v2 backlog**: nightly cron scheduling for `pb alert` (the 14-days-or-+1pt dedupe
+  rule it runs already shipped), broker CSV/API holdings import, relative drift, Stooq
+  price fallback, dividends and tax-lot-aware selling — all deferred until they become
+  real needs.
