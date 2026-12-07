@@ -8,7 +8,7 @@ import yaml
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
 from portfolio_balancer.config import load_config
-from portfolio_balancer.record import PortfolioEditError, record_purchase
+from portfolio_balancer.record import PortfolioEditError, _format_dollars, record_purchase
 from portfolio_balancer.state import update_cache
 
 STALE_AS_OF = "2026-12-03T21:00:00+00:00"
@@ -503,6 +503,98 @@ portfolio:
             )
 
         assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestBuyTrailingCommentHeaders:
+    """Section headers with trailing comments are valid YAML; the line
+    editor must treat them as block-style headers and keep the comment."""
+
+    def test_buy_accepts_positions_header_with_trailing_comment(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:  # current holdings
+    VTI: 6.429
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert "positions:  # current holdings" in updated
+        assert "VTI: 7.429" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(7.429)
+
+    def test_buy_accepts_portfolio_header_with_trailing_comment(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:  # all portfolio config
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert updated.startswith("portfolio:  # all portfolio config\n")
+        assert "VTI: 7.429" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(7.429)
+
+    def test_record_purchase_rejects_portfolio_header_with_value(self, tmp_path):
+        # 'portfolio: {}' is genuinely unsupported (no editable block); the
+        # trailing-comment allowance must not let header values through.
+        config_path = _write(tmp_path, "portfolio: {}\n")
+        before = config_path.read_text(encoding="utf-8")
+
+        with pytest.raises(PortfolioEditError, match="no top-level 'portfolio:'"):
+            record_purchase(config_path, "VTI", 1.0, cash_dollars=0.0)
+
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestDollarsFormatting:
+    """Cash landing exactly on zero must never be written as '-0'."""
+
+    def test_format_dollars_normalizes_negative_zero(self):
+        assert _format_dollars(-0.0) == "0"
+        assert _format_dollars(0.0) == "0"
+
+    def test_cash_line_landing_on_zero_writes_plain_zero(self, tmp_path):
+        # 'cash: -0.0' minus 0.0 is IEEE -0.0; the rewritten line must
+        # read 'cash: 0', not 'cash: -0'.
+        config_path = _write(tmp_path, "portfolio:\n  cash: -0.0\n")
+
+        edit = record_purchase(config_path, "VTI", 1.0, cash_dollars=0.0)
+
+        assert edit.new_cash == 0.0
+        updated = config_path.read_text(encoding="utf-8")
+        assert "cash: 0\n" in updated
+        assert "-0" not in updated
 
 
 class TestBuyYamlOutput:
