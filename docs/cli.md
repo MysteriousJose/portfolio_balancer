@@ -153,7 +153,8 @@ Edge cases:
 One-paycheck run: prints the plan exactly like `pb plan`, but the contribution is
 `percent_of_income`% of the **command-line amount** instead of the config's income
 base. After the plan prints, it offers to persist that amount as the config's
-`income` so the next plain `pb plan` uses it.
+`income` so the next plain `pb plan` uses it, and adds the amount to the config's
+`cash:` line when the file has one.
 
 ```sh
 pb paycheck 2000
@@ -178,11 +179,15 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
 
 - `y`/`yes`: the `income:` line in the config is rewritten in place (line-based,
   comments and layout preserved), then `Updated income in portfolio.yaml to
-  $2,000.00.` prints.
+  $2,000.00.` prints. The paycheck amount is then **added to the `cash:` line**
+  when the file has one (same line-based edit; `pb buy` does the reverse), and
+  `Cash: $1,000.00 → $3,000.00` prints; with no `cash:` line, cash is left alone.
 - Any other answer, EOF, or Ctrl-C (including non-interactive runs like cron or
   piped stdin) skips the update silently.
 - A failed save prints `warning: could not update income in ...` on stderr and
-  never changes the exit code — the plan itself already printed.
+  never changes the exit code — the plan itself already printed. A failed cash
+  edit warns the same way (`warning: could not update cash in ...`) and never
+  changes the exit code, even though the income line was already updated.
 
 ### Exit codes
 
@@ -265,11 +270,49 @@ Cash: $1,000.00 → $750.00
 | `0` | Purchase recorded, config edited and re-validated. |
 | `1` | Non-positive or non-finite amount, config error, ticker not in `targets`, or no price available (fresh or cached). The config file is left untouched. |
 
+## `pb alert`
+
+The nightly drift check: sends at most one ntfy message when a breach earns it,
+and stays silent otherwise. Unlike `check`/`plan`, a successful run never exits
+`3` — alerting is the job, not a side effect.
+
+An asset alerts when its **absolute** drift is at or past `drift_threshold_points`
+and one of (see `alerting.py`): it has never alerted before; at least 14 days have
+passed since its last alert; or its drift grew by at least 1 point since the drift
+recorded at the last alert. The ntfy priority scales with the worst firing breach
+(3/4/5 at 1x/2x/3x the threshold).
+
+```sh
+pb alert                    # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run          # print per-asset ALERT/suppress decisions; send and write nothing
+pb alert --alert-state PATH # use a different alert-state file for this run only
+```
+
+- Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json` and
+  are written only after a successful send, so a failed delivery retries the next
+  night.
+- The message body is the drift table plus a trade-plan summary; every non-dry-run
+  appends one record to the history file with a `status` key (`ok`/`error`).
+- A firing alert needs `ntfy_topic` in the config; `pb alert --dry-run` works
+  without it.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Any successful run — no breach, breaches suppressed by dedupe, or an alert sent. |
+| `1` | Config error, price error (same resolution rules as `pb check`), or an alert-state file error. The reason is printed to stderr. |
+| `2` | A firing alert with no `ntfy_topic` configured, or the ntfy POST failed. |
+
+Never exits `3`: a fired or suppressed alert is a successful run.
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the
-`portfolio` section of `portfolio.yaml` (any string; anyone who knows it can read
-the topic, so treat it like a capability token).
+`portfolio` section of `portfolio.yaml` (URL-safe characters only — letters,
+digits, `-`, `.`, `_`, `~`; anyone who knows the topic can read it, so treat it
+like a capability token). A topic with other characters is a config error
+(exit `1`).
 
 ```sh
 pb check --notify    # prints the report, then pushes the drift table

@@ -41,7 +41,6 @@ src/portfolio_balancer/
 ├── config.py      # load + validate portfolio.yaml (PortfolioConfig, ConfigError)
 ├── prices.py      # yfinance quotes; single swappable network seam (M1)
 ├── state.py       # JSON price cache: price + as-of per ticker (M1)
-├── holdings.py    # Position/Portfolio plain-data containers
 ├── drift.py       # weights + signed/absolute drift per asset — PURE (M2)
 ├── rebalance.py   # contribution allocation: buys + pro-rata remainder — PURE (M3)
 ├── notify.py      # ntfy push via stdlib urllib; injectable opener seam (M4)
@@ -53,7 +52,7 @@ tests/             # pytest; no network
 ```
 
 Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
-`test_state.py`, `test_holdings.py`, `test_drift.py`, `test_rebalance.py`,
+`test_state.py`, `test_drift.py`, `test_rebalance.py`,
 `test_notify.py`, `test_history.py`, `test_buy.py`, `test_cli.py`.
 
 ## Conventions
@@ -75,3 +74,9 @@ Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
   largest allocation so dollars sum exactly.
 - Milestone scope lives in `PLAN.md`; settled decisions there are not relitigated
   casually.
+
+## Releasing
+
+`scripts/release.sh` builds the artifacts, tags, and publishes to both Gitea
+(source of truth) and GitHub (public mirror): `./scripts/release.sh 0.2.0 --bump`.
+Full details: [docs/release.md](release.md).

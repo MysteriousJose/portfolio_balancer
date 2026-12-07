@@ -42,11 +42,25 @@ class PurchaseEdit:
 # YAML-ish number scalar: integers, decimals, and exponent forms. Kept
 # non-capturing so the patterns embedding it keep stable group indices.
 _NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
+# A section header may carry trailing whitespace and/or a comment; any
+# other trailing content (e.g. 'portfolio: {}') is unsupported syntax.
+_PORTFOLIO_KEY = re.compile(r"^portfolio:(?:[ \t]*(?:#.*)?)?$")
 _POSITIONS_KEY = re.compile(r"^(\s+)(positions|holdings):(.*)$")
 _CASH_LINE = re.compile(rf"^(\s+)cash\s*:\s*({_NUMBER})((?:\s|#).*)?$")
 _POSITION_ENTRY = re.compile(
     rf"^(\s+)([^\s:#]+)\s*:\s*({_NUMBER})((?:\s|#).*)?$"
 )
+
+
+@dataclass(frozen=True)
+class CashIncrementEdit:
+    """Summary of what record_cash_increment wrote, for the CLI confirmation.
+
+    Both fields are None when the file has no cash line (cash is left alone).
+    """
+
+    previous_cash: float | None
+    new_cash: float | None
 
 
 def record_purchase(
@@ -114,7 +128,7 @@ def record_purchase(
             lines[block.key_index] = block.inline_expansion
         if ticker in block.entry_values:
             lines[block.entry_indices[ticker]] = _rewrite_entry(
-                lines[block.entry_indices[ticker]], ticker, new_shares
+                lines[block.entry_indices[ticker]], ticker, new_shares, path
             )
         else:
             insert_at = (
@@ -151,6 +165,51 @@ def record_purchase(
         previous_cash=previous_cash,
         new_cash=new_cash,
     )
+
+
+def record_cash_increment(path: Path, dollars: float) -> CashIncrementEdit:
+    """Add *dollars* to the ``cash:`` line in *path* (issue #22).
+
+    Mirrors the cash half of record_purchase: the file is edited line-by-line
+    so comments and formatting survive, the new value is
+    ``previous + dollars`` rounded to two decimals, and a missing ``cash:``
+    line leaves the file alone (reported as None/None). Any edit the line
+    editor cannot handle safely — duplicate section keys, unsupported
+    section shape, unreadable or unwritable file — raises
+    PortfolioEditError before anything is written.
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PortfolioEditError(f"Cannot read {path} for editing: {exc}") from exc
+
+    lines = text.splitlines(keepends=True)
+    section_start, section_end = _find_portfolio_section(lines, path)
+    section_indent = _section_indent(lines, section_start, section_end)
+    if section_indent is None:
+        raise PortfolioEditError(
+            f"{path}: 'portfolio' section is empty; nothing to edit"
+        )
+    _reject_duplicate_section_keys(lines, section_start, section_end, section_indent, path)
+
+    cash = _find_cash_line(lines, section_start, section_end, section_indent, path)
+    if cash is None:
+        # No cash line: leave the file alone entirely, like record_purchase.
+        return CashIncrementEdit(previous_cash=None, new_cash=None)
+
+    previous_cash = cash.value
+    new_cash = round(previous_cash + dollars, 2)
+    lines[cash.index] = (
+        f"{cash.indent}cash: {_format_dollars(new_cash)}{cash.tail}"
+        f"{_line_ending(lines[cash.index])}"
+    )
+
+    try:
+        path.write_text("".join(lines), encoding="utf-8")
+    except OSError as exc:
+        raise PortfolioEditError(f"Cannot write {path}: {exc}") from exc
+
+    return CashIncrementEdit(previous_cash=previous_cash, new_cash=new_cash)
 
 
 @dataclass(frozen=True)
@@ -193,7 +252,7 @@ def _find_portfolio_section(lines: list[str], path: Path) -> tuple[int, int]:
     """
     start: int | None = None
     for i, raw in enumerate(lines):
-        if raw.rstrip("\r\n") == "portfolio:":
+        if _PORTFOLIO_KEY.match(raw.rstrip("\r\n")):
             start = i
             break
     if start is None:
@@ -269,23 +328,27 @@ def _find_positions_block(
     entry lines raise PortfolioEditError instead of being rewritten.
     """
     key_index: int | None = None
+    key_match = None
     for i in range(start + 1, end):
         line = lines[i].rstrip("\r\n")
         match = _POSITIONS_KEY.match(line)
         if match and len(match.group(1)) == section_indent:
             key_index = i
+            key_match = match
             break
 
-    if key_index is None:
+    if key_index is None or key_match is None:
         return _PositionsBlock(None, section_indent + 2, {}, {}, None)
 
-    key_line = lines[key_index].rstrip("\r\n")
-    match = _POSITIONS_KEY.match(key_line)
-    assert match is not None  # key_index was set from the same match
+    match = key_match
     inline = match.group(3).strip()
     ending = _line_ending(lines[key_index])
     inline_expansion: str | None = None
-    if inline:
+    if inline.startswith("#"):
+        # A header comment (e.g. 'positions:  # current holdings') is block
+        # style; the header line is left untouched.
+        pass
+    elif inline:
         code = inline.split("#")[0].strip()
         if code != "{}":
             raise PortfolioEditError(
@@ -388,10 +451,17 @@ def _entry_ticker(raw_key: str, line_number: int, path: Path) -> str:
     return raw_key
 
 
-def _rewrite_entry(line: str, ticker: str, new_shares: float) -> str:
+def _rewrite_entry(line: str, ticker: str, new_shares: float, path: Path) -> str:
     """Replace an entry line's share value, keeping its comment and ending."""
     match = _POSITION_ENTRY.match(line.rstrip("\r\n"))
-    assert match is not None  # callers only pass parsed entry lines
+    if match is None:
+        # Callers only pass entry lines already matched in
+        # _find_positions_block, so this branch guards against future
+        # callers skipping that parse.
+        raise PortfolioEditError(
+            f"{path}: cannot rewrite positions entry line {line.strip()!r} — "
+            "expected 'TICKER: shares'"
+        )
     tail = match.group(4) or ""
     return f"{match.group(1)}{ticker}: {new_shares:.3f}{tail}{_line_ending(line)}"
 
@@ -415,4 +485,6 @@ def _ensure_trailing_newline(lines: list[str], index: int) -> None:
 def _format_dollars(value: float) -> str:
     """Money with at most two decimals and no trailing zeros: 1234.5, 750."""
     text = f"{value:.2f}".rstrip("0").rstrip(".")
-    return text if text else "0"
+    # '0.00' and IEEE negative zero ('-0.00') both strip to nothing or '-0';
+    # cash landing exactly on zero must never read as '-0' in the file.
+    return "0" if text in ("", "-0") else text

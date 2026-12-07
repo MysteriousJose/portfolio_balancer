@@ -13,3 +13,6 @@ build/
 .pytest_cache/
 .ruff_cache/
 uv.lock
+
+# Live portfolio config (untracked; copy portfolio.example.yaml to create it)
+portfolio.yaml

@@ -8,7 +8,12 @@ import yaml
 from portfolio_balancer import cli
 from portfolio_balancer.cli import main
 from portfolio_balancer.config import load_config
-from portfolio_balancer.record import PortfolioEditError, record_purchase
+from portfolio_balancer.record import (
+    PortfolioEditError,
+    _format_dollars,
+    record_cash_increment,
+    record_purchase,
+)
 from portfolio_balancer.state import update_cache
 
 STALE_AS_OF = "2026-12-03T21:00:00+00:00"
@@ -505,6 +510,98 @@ portfolio:
         assert config_path.read_text(encoding="utf-8") == before
 
 
+class TestBuyTrailingCommentHeaders:
+    """Section headers with trailing comments are valid YAML; the line
+    editor must treat them as block-style headers and keep the comment."""
+
+    def test_buy_accepts_positions_header_with_trailing_comment(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:  # current holdings
+    VTI: 6.429
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert "positions:  # current holdings" in updated
+        assert "VTI: 7.429" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(7.429)
+
+    def test_buy_accepts_portfolio_header_with_trailing_comment(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        configure, _, _ = stubbed_prices
+        configure({"VTI": 100.0}, {})
+        config_path = _write(
+            tmp_path,
+            """\
+portfolio:  # all portfolio config
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  cash: 1000
+""",
+        )
+
+        exit_code = main(["buy", "--config", str(config_path), "VTI", "100"])
+        assert exit_code == 0
+
+        updated = config_path.read_text(encoding="utf-8")
+        assert updated.startswith("portfolio:  # all portfolio config\n")
+        assert "VTI: 7.429" in updated
+        config = load_config(config_path)
+        assert config.positions["VTI"] == pytest.approx(7.429)
+
+    def test_record_purchase_rejects_portfolio_header_with_value(self, tmp_path):
+        # 'portfolio: {}' is genuinely unsupported (no editable block); the
+        # trailing-comment allowance must not let header values through.
+        config_path = _write(tmp_path, "portfolio: {}\n")
+        before = config_path.read_text(encoding="utf-8")
+
+        with pytest.raises(PortfolioEditError, match="no top-level 'portfolio:'"):
+            record_purchase(config_path, "VTI", 1.0, cash_dollars=0.0)
+
+        assert config_path.read_text(encoding="utf-8") == before
+
+
+class TestDollarsFormatting:
+    """Cash landing exactly on zero must never be written as '-0'."""
+
+    def test_format_dollars_normalizes_negative_zero(self):
+        assert _format_dollars(-0.0) == "0"
+        assert _format_dollars(0.0) == "0"
+
+    def test_cash_line_landing_on_zero_writes_plain_zero(self, tmp_path):
+        # 'cash: -0.0' minus 0.0 is IEEE -0.0; the rewritten line must
+        # read 'cash: 0', not 'cash: -0'.
+        config_path = _write(tmp_path, "portfolio:\n  cash: -0.0\n")
+
+        edit = record_purchase(config_path, "VTI", 1.0, cash_dollars=0.0)
+
+        assert edit.new_cash == 0.0
+        updated = config_path.read_text(encoding="utf-8")
+        assert "cash: 0\n" in updated
+        assert "-0" not in updated
+
+
 class TestBuyYamlOutput:
     """The written file is always parseable YAML matching the config loader."""
 
@@ -520,3 +617,80 @@ class TestBuyYamlOutput:
         section = raw["portfolio"]
         assert section["positions"]["VTI"] == pytest.approx(9.429)
         assert section["cash"] == pytest.approx(700)
+
+
+class TestRecordCashIncrement:
+    """`record_cash_increment` adds dollars to the cash line (issue #22)."""
+
+    def test_increment_updates_cash_preserving_comments(self, tmp_path):
+        config_path = _write(
+            tmp_path,
+            """\
+# A config whose comments must survive the cash edit.
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+  # Cash balance not invested in the targets above.
+  cash: 1000  # checking account
+""",
+        )
+
+        edit = record_cash_increment(config_path, 2000)
+
+        assert edit.previous_cash == pytest.approx(1000)
+        assert edit.new_cash == pytest.approx(3000)
+        updated = config_path.read_text(encoding="utf-8")
+        assert "cash: 3000  # checking account" in updated
+        assert "# A config whose comments must survive the cash edit." in updated
+        assert "# Cash balance not invested in the targets above." in updated
+        assert "VTI: 6.429" in updated
+
+    def test_increment_rounds_to_two_decimals(self, tmp_path):
+        config_path = _write(tmp_path, "portfolio:\n  cash: 1000.00\n")
+
+        edit = record_cash_increment(config_path, 0.456)
+
+        assert edit.previous_cash == pytest.approx(1000)
+        assert edit.new_cash == pytest.approx(1000.46)
+        assert "cash: 1000.46\n" in config_path.read_text(encoding="utf-8")
+
+    def test_increment_without_cash_line_leaves_file_untouched(self, tmp_path):
+        text = """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 6.429
+"""
+        config_path = _write(tmp_path, text)
+
+        edit = record_cash_increment(config_path, 500)
+
+        assert edit.previous_cash is None
+        assert edit.new_cash is None
+        assert config_path.read_text(encoding="utf-8") == text
+
+    def test_increment_rejects_duplicate_cash_keys(self, tmp_path):
+        # Same unsafe-edit conventions as record_purchase: a repeated
+        # section-level key is an explicit error, never a silent edit.
+        text = """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  cash: 1000
+  cash: 900
+"""
+        config_path = _write(tmp_path, text)
+
+        with pytest.raises(PortfolioEditError, match="'cash' appears 2 times"):
+            record_cash_increment(config_path, 500)
+
+        assert config_path.read_text(encoding="utf-8") == text

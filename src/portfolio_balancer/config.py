@@ -18,6 +18,12 @@ WEIGHT_SUM_TOLERANCE_POINTS = 0.5
 # trailing comment so update_income can rewrite the value in place.
 _INCOME_LINE = re.compile(r"^(\s*income:\s*)(\S+)(.*)$")
 
+# ntfy topics are interpolated into https://ntfy.sh/<topic>, so only
+# URL-safe characters (unreserved set: letters, digits, '-', '.', '_', '~')
+# are accepted; whitespace, control characters, and anything that would need
+# percent-encoding are rejected at config load.
+_NTFY_TOPIC_RE = re.compile(r"[A-Za-z0-9._~-]+")
+
 
 class ConfigError(Exception):
     """Raised when portfolio.yaml is missing, malformed, or invalid."""
@@ -151,12 +157,17 @@ def _validate_holdings(
 
 
 def _validate_ntfy_topic(path: Path, raw: Any) -> str | None:
-    """Validate the optional 'ntfy_topic' key: a non-empty string or absent."""
+    """Validate the optional 'ntfy_topic' key: a URL-safe string or absent."""
     if raw is None:
         return None
     if not isinstance(raw, str) or not raw.strip():
         raise ConfigError(
             f"{path}: 'ntfy_topic' must be a non-empty string, got {raw!r}"
+        )
+    if _NTFY_TOPIC_RE.fullmatch(raw) is None:
+        raise ConfigError(
+            f"{path}: 'ntfy_topic' may only contain URL-safe characters "
+            f"(letters, digits, '-', '.', '_', '~'); got {raw!r}"
         )
     return raw
 
@@ -235,6 +246,20 @@ def _validate_contribution(path: Path, section: dict[str, Any]) -> Contribution:
     )
 
 
+def _format_income(income: float) -> str:
+    """Format an income amount for the rewritten `income:` YAML line.
+
+    '%g' keeps only 6 significant digits, so amounts like 1234567.89 would
+    be truncated to '1.23457e+06' and diverge from the confirmation prompt
+    that offered them. Integer-valued amounts stay plain ('2000'); anything
+    else uses repr(), the shortest decimal that round-trips to the exact
+    float, so the written value matches what the user confirmed.
+    """
+    if float(income).is_integer():
+        return str(int(income))
+    return repr(income)
+
+
 def update_income(config_path: str | Path, income: float) -> None:
     """Rewrite the `income:` value in *config_path* in place, line by line.
 
@@ -257,7 +282,9 @@ def update_income(config_path: str | Path, income: float) -> None:
         line_end = line[len(body):]
         match = _INCOME_LINE.match(body)
         if match is not None and not updated:
-            new_lines.append(f"{match.group(1)}{income:g}{match.group(3)}{line_end}")
+            new_lines.append(
+                f"{match.group(1)}{_format_income(income)}{match.group(3)}{line_end}"
+            )
             updated = True
         else:
             new_lines.append(line)

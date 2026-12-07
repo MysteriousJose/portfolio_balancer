@@ -152,13 +152,15 @@ def resolve_contribution(
     fixed_amount: float | None,
     percent_of_income: float | None,
     default_income: float | None,
+    source_label: str = "--income override",
 ) -> tuple[float, str]:
     """Resolve the dollars to deploy for this run.
 
     ``--income`` overrides the YAML income base when the contribution is a
     percentage of income; a fixed contribution ignores it. Returns
     ``(amount, description)`` — the CLI always prints the description so
-    the user sees which amount was used.
+    the user sees which amount was used. ``source_label`` names the override
+    source in the description for non-``--income`` callers (e.g. paycheck).
     """
     if income_override is not None and income_override < 0:
         raise ValueError("--income must be a non-negative number")
@@ -170,7 +172,7 @@ def resolve_contribution(
                 "percent_of_income requires an income amount (set 'income' "
                 "in the config or pass --income)"
             )
-        source = "--income override" if income_override is not None else "config income"
+        source = source_label if income_override is not None else "config income"
         return (
             percent_of_income / 100.0 * base,
             f"{percent_of_income:g}% of ${base:,.2f} income ({source})",

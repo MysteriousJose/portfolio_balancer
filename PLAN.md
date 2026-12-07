@@ -62,7 +62,6 @@ portfolio_balancer/
 ├── src/portfolio_balancer/
 │   ├── config.py         # load + validate portfolio.yaml
 │   ├── prices.py         # yfinance quotes + JSON price cache
-│   ├── holdings.py       # Position(symbol, shares), Portfolio(positions, cash)
 │   ├── drift.py          # weights, absolute drift per asset (pure)
 │   ├── rebalance.py      # contribution allocation: re-balance line + remainder line (pure)
 │   ├── notify.py         # ntfy push (plain HTTP POST, no SDK)
@@ -92,7 +91,8 @@ the unit tests live and where review energy goes — a bug there costs money.
 - ✅ Done when: `pb check` prints a price table with as-of timestamps.
 
 ### M2 — Drift math (the heart — tests first)
-- `holdings.py`, `drift.py`: total value, weights, absolute drift per asset.
+- `drift.py`: total value, weights, absolute drift per asset (holdings enter as
+  plain `dict[str, float]` + cash, validated in `config.py`).
 - Write tests BEFORE implementation: hand-computed cases + edge cases (empty
   portfolio, 100% cash, zero-price asset, single asset at 100%).
 - ✅ Done when: pytest green and `pb check` shows

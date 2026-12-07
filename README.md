@@ -13,8 +13,10 @@ command working through network hiccups), and prints your targets, a price table
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
 exact dollars into underweights to restore the targets, plus a pro-rata split of any
 remainder. `pb paycheck <amount>` plans one paycheck by amount and can persist it as
-your income base. `pb buy` records a trade you made by adding the shares to your
+your income base, adding the amount to your cash line. `pb buy` records a trade you made by adding the shares to your
 holdings and decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
+`pb alert` is the nightly job: it checks for drift breaches and pings ntfy at most
+once per breach, deduped per asset (14-day window or 1-point drift growth).
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -24,6 +26,8 @@ holdings and decrementing cash. Notifications push the report to ntfy via `--not
 | M3 | Rebalance planner: `pb plan` two-line contribution guidance | ✅ done |
 | M4 | ntfy push: `--notify` flag + `pb send-test-alert` | ✅ done |
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
+| M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
+| M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 
 ## Installation
 
@@ -41,6 +45,9 @@ Or with plain pip:
 python -m venv .venv
 .venv/bin/pip install -e .
 ```
+
+Then create your config: `cp portfolio.example.yaml portfolio.yaml` and edit the
+targets and positions to match your holdings.
 
 To run the tests, install the dev group and use pytest:
 
@@ -99,7 +106,8 @@ Field rules (enforced by the validator in `config.py`):
   must appear in `targets`. `holdings` works as an alias; setting both is an error.
 - **`cash`** — optional non-negative dollar balance; counted in the portfolio total but
   not in any target. Default `0`.
-- **`ntfy_topic`** — optional non-empty string for push notifications.
+- **`ntfy_topic`** — optional non-empty, URL-safe string (letters, digits, `-`,
+  `.`, `_`, `~`) for push notifications; anything else is a config error.
 
 Example validation errors you'll see on a bad config:
 
@@ -108,10 +116,12 @@ error: portfolio.yaml: target weights sum to 95%, expected 100% (+/- 0.5 points 
 error: portfolio.yaml: 'contribution' and 'percent_of_income' are mutually exclusive; use one or the other
 error: portfolio.yaml: 'percent_of_income' requires an 'income' amount
 error: portfolio.yaml: position ticker 'SPY' is not a target ticker
+error: portfolio.yaml: 'ntfy_topic' may only contain URL-safe characters (letters, digits, '-', '.', '_', '~'); got 'my topic'
 error: Config file not found: portfolio.yaml
 ```
 
-The repo's own `portfolio.yaml` ships with placeholder tickers (VTI/VXUS) — replace
+`portfolio.yaml` is gitignored user config — the repo ships
+`portfolio.example.yaml` with placeholder tickers (VTI/VXUS); copy it and replace
 them with your real holdings.
 
 ## Usage
@@ -190,11 +200,15 @@ $743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
 Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
 Set income in portfolio.yaml to $2,000.00? [y/N] y
 Updated income in portfolio.yaml to $2,000.00.
+Cash: $1,000.00 → $3,000.00
 ```
 
 Requires a `percent_of_income` contribution in the config and a positive amount.
 Declining the prompt (or running non-interactively, e.g. from cron) skips the
 update silently; a failed save only warns and never changes the exit code.
+Answering yes also adds the paycheck amount to the `cash:` line when the file
+has one (the `Cash: $prev → $new` line above); with no `cash:` line, cash is
+left alone.
 
 ### `pb buy`
 
@@ -225,12 +239,51 @@ yfinance fetch with fallback to the local cache (marked `stale` when used).
 No price at all, an unknown ticker, or a bad config is an error on stderr
 (exit code 1) and the file is left untouched.
 
-### Prices and caching
+### `pb history`
 
-Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
-fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
-recording each ticker's last known price and the UTC timestamp it was observed. If a
-fetch fails, the cached price is used instead and explicitly marked `stale`:
+Prints the most recent check runs from the local history file
+(`~/.cache/portfolio_balancer/history.json`), newest first. Offline — no config
+needed, no prices fetched. Each line shows the UTC timestamp, per-asset weights
+with signed drift, the cash share, and a `BREACH` marker for runs that breached
+the threshold.
+
+```sh
+pb history           # 10 most recent entries
+pb history --last 30 # 30 entries
+```
+
+`pb alert` appends to the same file with a `status` key (`ok`/`error`), so the
+history also records alert runs. The file is capped at the 365 most recent
+entries; a missing or corrupt file is treated as empty. Exit code `1` only for
+an invalid `--last`.
+
+### `pb alert`
+
+The nightly drift check: sends at most one ntfy message when a breach earns it,
+and stays silent (exit 0) otherwise. An asset alerts when its absolute drift is
+at or past `drift_threshold_points` and one of:
+
+- it has never alerted before;
+- at least 14 days have passed since its last alert;
+- its drift grew by at least 1 point since the drift recorded at the last alert.
+
+The message body is the drift table plus a trade-plan summary, and its ntfy
+priority scales with the worst firing breach (3/4/5 at 1x/2x/3x the threshold).
+Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json`
+(`--alert-state PATH` overrides for one run); they are written only after a
+successful send, so a failed delivery retries the next night. Every non-dry-run
+appends one record to the history file with a `status` key (`ok`/`error`).
+
+```sh
+pb alert             # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run   # print per-asset ALERT/suppress decisions; send nothing
+```
+
+Exit codes: `0` on any successful run (even a breach that fired or was
+suppressed), `1` for config/price/alert-state errors, `2` for a missing
+`ntfy_topic` or a failed delivery — never `3`.
+
+### Prices and caching
 
 Prices come from Yahoo Finance (via yfinance). Every run that fetches at least one
 fresh price refreshes a small JSON cache (`~/.cache/portfolio_balancer/prices.json`)
@@ -255,7 +308,9 @@ Set `ntfy_topic` in your config, then push any report to your phone:
 ```sh
 pb check --notify      # prints the report, then pushes the drift table
 pb plan --notify       # prints the report, then pushes drift table + plan guidance
+pb paycheck 500 --notify  # same, for a paycheck run
 pb send-test-alert     # verifies delivery with a short test message
+pb alert               # dedupe-gated breach alerts (see above)
 ```
 
 ### Config file location
@@ -277,13 +332,14 @@ Exit codes:
 - `2` — notification error (`--notify` without `ntfy_topic`, or the ntfy POST failed)
 - `3` — drift breach: at least one asset's absolute drift is at or past the configured
   threshold, so a scheduled `pb check` / `pb plan` run can react to it
+  (`pb alert` never exits 3; a fired or suppressed alert is still a successful run)
 
 Full CLI reference: [docs/cli.md](docs/cli.md).
 
 ## Roadmap / design notes
 
 Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
-[development](docs/development.md).
+[development](docs/development.md) · [releasing](docs/release.md).
 
 The plan (see `PLAN.md` for the full version) settles on:
 
@@ -294,9 +350,10 @@ The plan (see `PLAN.md` for the full version) settles on:
   a re-balance line (exact dollars into underweights to restore targets) plus a remainder
   line (surplus invested pro-rata to target weights to maintain the split). If income is
   less than needed, all of it goes to underweights and residual drift is shown.
-- **v1 limitations**: manual holdings (broker import is v2), no autonomous alerts
-  (run `pb check --notify` / `pb plan --notify` yourself; scheduled alerting is v2),
-  run manually until homelab cron in v2.
-- **v2 backlog**: nightly cron + real alerting with a 14-days-or-+1pt dedupe rule,
-  broker CSV/API holdings import, relative drift, Stooq price fallback, dividends and
-  tax-lot-aware selling — all deferred until they become real needs.
+- **v1 limitations**: manual holdings (broker import is v2); `pb alert` handles the
+  dedupe-gated nightly alerting itself, but scheduling is still on you — point cron at
+  it until the homelab automation lands in v2.
+- **v2 backlog**: nightly cron scheduling for `pb alert` (the 14-days-or-+1pt dedupe
+  rule it runs already shipped), broker CSV/API holdings import, relative drift, Stooq
+  price fallback, dividends and tax-lot-aware selling — all deferred until they become
+  real needs.
