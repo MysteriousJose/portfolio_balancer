@@ -106,7 +106,8 @@ Field rules (enforced by the validator in `config.py`):
   must appear in `targets`. `holdings` works as an alias; setting both is an error.
 - **`cash`** — optional non-negative dollar balance; counted in the portfolio total but
   not in any target. Default `0`.
-- **`ntfy_topic`** — optional non-empty string for push notifications.
+- **`ntfy_topic`** — optional non-empty, URL-safe string (letters, digits, `-`,
+  `.`, `_`, `~`) for push notifications; anything else is a config error.
 
 Example validation errors you'll see on a bad config:
 
@@ -115,6 +116,7 @@ error: portfolio.yaml: target weights sum to 95%, expected 100% (+/- 0.5 points 
 error: portfolio.yaml: 'contribution' and 'percent_of_income' are mutually exclusive; use one or the other
 error: portfolio.yaml: 'percent_of_income' requires an 'income' amount
 error: portfolio.yaml: position ticker 'SPY' is not a target ticker
+error: portfolio.yaml: 'ntfy_topic' may only contain URL-safe characters (letters, digits, '-', '.', '_', '~'); got 'my topic'
 error: Config file not found: portfolio.yaml
 ```
 
@@ -237,6 +239,24 @@ yfinance fetch with fallback to the local cache (marked `stale` when used).
 No price at all, an unknown ticker, or a bad config is an error on stderr
 (exit code 1) and the file is left untouched.
 
+### `pb history`
+
+Prints the most recent check runs from the local history file
+(`~/.cache/portfolio_balancer/history.json`), newest first. Offline — no config
+needed, no prices fetched. Each line shows the UTC timestamp, per-asset weights
+with signed drift, the cash share, and a `BREACH` marker for runs that breached
+the threshold.
+
+```sh
+pb history           # 10 most recent entries
+pb history --last 30 # 30 entries
+```
+
+`pb alert` appends to the same file with a `status` key (`ok`/`error`), so the
+history also records alert runs. The file is capped at the 365 most recent
+entries; a missing or corrupt file is treated as empty. Exit code `1` only for
+an invalid `--last`.
+
 ### `pb alert`
 
 The nightly drift check: sends at most one ntfy message when a breach earns it,
@@ -288,6 +308,7 @@ Set `ntfy_topic` in your config, then push any report to your phone:
 ```sh
 pb check --notify      # prints the report, then pushes the drift table
 pb plan --notify       # prints the report, then pushes drift table + plan guidance
+pb paycheck 500 --notify  # same, for a paycheck run
 pb send-test-alert     # verifies delivery with a short test message
 pb alert               # dedupe-gated breach alerts (see above)
 ```

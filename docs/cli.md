@@ -309,8 +309,10 @@ Never exits `3`: a fired or suppressed alert is a successful run.
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the
-`portfolio` section of `portfolio.yaml` (any string; anyone who knows it can read
-the topic, so treat it like a capability token).
+`portfolio` section of `portfolio.yaml` (URL-safe characters only — letters,
+digits, `-`, `.`, `_`, `~`; anyone who knows the topic can read it, so treat it
+like a capability token). A topic with other characters is a config error
+(exit `1`).
 
 ```sh
 pb check --notify    # prints the report, then pushes the drift table
