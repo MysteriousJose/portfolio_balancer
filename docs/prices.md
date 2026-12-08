@@ -2,13 +2,15 @@
 
 How `pb` gets prices, what it does when the network or Yahoo misbehaves, and the
 on-disk cache format. Implemented in `src/portfolio_balancer/prices.py` and
-`src/portfolio_balancer/state.py` (milestone M1). Both `pb check` and `pb plan`
-resolve prices through the same path (CLI helper `_print_price_table`).
+`src/portfolio_balancer/state.py` (milestone M1). Every price-consuming command
+(`pb check`, `pb plan`, `pb paycheck`, `pb buy`, `pb alert`) resolves prices
+through the same path (CLI helper `_resolve_and_print_prices`).
 
 ## Sources
 
-- **yfinance only** — a settled decision (PLAN.md). No Stooq or other fallback in v1;
-  a Yahoo fallback is on the v2 backlog and only gets built if Yahoo proves flaky.
+- **yfinance only** — a settled decision (PLAN.md). No Stooq or other fallback;
+  a Yahoo fallback sits on the reactive backlog (v2PLAN.md) and only gets built
+  if Yahoo proves flaky.
 - The single network seam is `prices._last_price_yfinance(ticker)`: it calls
   `yf.Ticker(ticker).history(period="1d")` and takes the last `Close`. The yfinance
   import lives inside that function, so tests (and any future fallback source) can
@@ -22,7 +24,7 @@ resolve prices through the same path (CLI helper `_print_price_table`).
 
 | Function | Behavior |
 |---|---|
-| `get_prices(tickers) -> dict[str, float]` | Strict contract for later milestones: returns every price or raises `PriceFetchError` listing every failed ticker and its reason. |
+| `get_prices(tickers) -> dict[str, float]` | Strict contract: returns every price or raises `PriceFetchError` listing every failed ticker and its reason. |
 | `fetch_prices_best_effort(tickers) -> (prices, failures)` | Never raises for fetch failures; returns the tickers that succeeded plus a `{ticker: reason}` map for the rest. The CLI uses this so a partial outage still shows fresh prices for healthy tickers. |
 
 `state.py` (the cache):
@@ -58,11 +60,8 @@ substitution. Deleting the file is the only way to force "no cache".
 | Some fetches fail, cache has entries | Per-ticker `warning:` on stderr; failed tickers print `(stale, cached from …)`; exit `0`. |
 | All fetches fail, cache has entries | Same as above for every ticker; warning on stderr; exit `0`. |
 | Fetch succeeds, cache write fails | `warning:` on stderr, fresh prices still printed; exit `0` — cache health never fails the command. |
-| A ticker fails **and** has no cache entry | A `warning: … ; no price available` line plus `error: No price available for: …` on stderr naming every such ticker; exit `1`. |
-| Cache file missing/corrupt | Treated as an empty cache (entries silently skipped); if a fetch also fails, the hard error above fires. |
-
-Known gap (tracked in Gitea issue #2): when the cache file exists but is corrupt and
-a fetch fails, the hard error doesn't hint that an unreadable cache was on disk.
+| A ticker fails **and** has no cache entry | A `warning: … ; no price available` line plus `error: No price available for: …` on stderr naming every such ticker; exit `1`. If the cache file exists but is unreadable/corrupt, an extra `note: a cache file exists at … but could not be read` line accompanies the error. |
+| Cache file missing/corrupt | Treated as an empty cache (entries silently skipped); if a fetch also fails, the hard error above fires, plus the corrupt-cache note when the file exists. |
 
 ## Testing
 
