@@ -202,7 +202,8 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
 
 Prints the most recent check runs recorded by `pb check` in the local history
 file (`~/.cache/portfolio_balancer/history.json`). Offline — no config needed,
-no prices fetched.
+no prices fetched. (`pb alert` appends to the same file with a `status` key —
+see the `pb alert` section below.)
 
 ```sh
 pb history              # 10 most recent entries, newest first

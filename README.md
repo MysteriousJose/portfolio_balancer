@@ -7,7 +7,7 @@ file you update after each trade.
 
 ## Status
 
-**Early development, v1 feature-complete.** `pb check` loads and validates your
+**Early development, v2 feature-complete.** `pb check` loads and validates your
 `portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that keeps the
 command working through network hiccups), and prints your targets, a price table, and the
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
@@ -28,7 +28,7 @@ once per breach, deduped per asset (14-day window or 1-point drift growth).
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
-| M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 homelab deployment — deploy scripts + runbook |
+| M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
 
 ## Installation
 
@@ -343,7 +343,8 @@ Full CLI reference: [docs/cli.md](docs/cli.md).
 ## Roadmap / design notes
 
 Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
-[development](docs/development.md) · [releasing](docs/release.md).
+[development](docs/development.md) · [deployment](docs/deployment.md) ·
+[releasing](docs/release.md).
 
 The plan (see `PLAN.md` for the full version) settles on:
 
@@ -354,10 +355,10 @@ The plan (see `PLAN.md` for the full version) settles on:
   a re-balance line (exact dollars into underweights to restore targets) plus a remainder
   line (surplus invested pro-rata to target weights to maintain the split). If income is
   less than needed, all of it goes to underweights and residual drift is shown.
-- **v1 limitations**: manual holdings (broker import is v2); `pb alert` handles the
-  dedupe-gated nightly alerting itself, but scheduling is still on you — point cron at
-  it until the homelab automation lands in v2.
-- **v2 backlog**: nightly cron scheduling for `pb alert` (the 14-days-or-+1pt dedupe
-  rule it runs already shipped), broker CSV/API holdings import, relative drift, Stooq
-  price fallback, dividends and tax-lot-aware selling — all deferred until they become
-  real needs.
+- **v1 limitations**: manual holdings (broker import is on the backlog); `pb alert`
+  handles the dedupe-gated nightly alerting itself, and the homelab automation has
+  landed — `deploy/` ships the LXC bootstrap script, the cron wrapper, and a
+  crontab fragment, with the from-zero runbook in [docs/deployment.md](docs/deployment.md).
+- **v2 backlog** (reactive — promoted when they become real needs, see
+  `v2PLAN.md`): watchdog alert for silent nights, ephemeral LXC, broker CSV holdings
+  import, Stooq price fallback, relative drift, dividends and tax-lot-aware selling.
