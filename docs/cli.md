@@ -284,7 +284,7 @@ recorded at the last alert. The ntfy priority scales with the worst firing breac
 
 ```sh
 pb alert                    # fetch prices, check breaches, send at most one ntfy alert
-pb alert --dry-run          # print per-asset ALERT/suppress decisions; send and write nothing
+pb alert --dry-run          # print per-asset ALERT/suppress decisions; send nothing, write no alert state (a fresh price fetch still refreshes the price cache)
 pb alert --alert-state PATH # use a different alert-state file for this run only
 ```
 

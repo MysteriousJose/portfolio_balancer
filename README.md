@@ -28,6 +28,7 @@ once per breach, deduped per asset (14-day window or 1-point drift growth).
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
+| M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 homelab deployment — deploy scripts + runbook |
 
 ## Installation
 
@@ -48,6 +49,9 @@ python -m venv .venv
 
 Then create your config: `cp portfolio.example.yaml portfolio.yaml` and edit the
 targets and positions to match your holdings.
+
+To run `pb alert` unattended on a homelab box (Proxmox LXC + cron), see the
+from-zero runbook: [docs/deployment.md](docs/deployment.md).
 
 To run the tests, install the dev group and use pytest:
 

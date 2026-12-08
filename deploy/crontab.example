@@ -1,0 +1,18 @@
+# Crontab fragment for the nightly drift alert on the portfolio LXC.
+# To install, substitute <repo-dir> with the absolute path to the checkout
+# (e.g. /home/pb/portfolio_balancer) into a copy outside the checkout, so the
+# tracked file stays clean (a dirty tracked file breaks the nightly
+# git pull --ff-only). From the repo run:
+#   sed "s|<repo-dir>|/home/pb/portfolio_balancer|" deploy/crontab.example | crontab -
+#
+# The LXC runs timezone UTC (enforced by the runbook); Debian 12 vixie cron
+# has no CRON_TZ, so do not rely on it.
+# No MAILTO on purpose: cron swallowing exit codes is intended — the alert
+# itself notifies via ntfy, and pb's exit code is observed via pb history.
+
+# The line below uses the default checkout path; if bootstrap.sh used a
+# non-default directory, prefix the command with PB_REPO_DIR=<dir> (or add a
+# PB_REPO_DIR=<dir> env line above) so nightly-alert.sh finds the checkout.
+
+# 22:00 UTC nightly drift alert
+0 22 * * * <repo-dir>/deploy/nightly-alert.sh
