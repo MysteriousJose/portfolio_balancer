@@ -29,7 +29,10 @@ The suite must pass **without network access** — every external seam is stubbe
   fixtures in `tmp_path`; the interactive prompt is stubbed via `builtins.input`.
 - Notifications: `send_ntfy_message` takes an injectable `opener` transport seam;
   tests pass a fake and never hit the network.
-- Drift/rebalance math: no seams needed — pure functions tested with
+- Alert state: seeded as hand-written JSON files in `tmp_path`; corrupt/missing
+  state files are asserted to fail loudly.
+- History file: append/read exercised against a `tmp_path` JSON file.
+- Drift/rebalance/alerting math: no seams needed — pure functions tested with
   hand-computed cases.
 
 Manual smoke test (this one hits Yahoo): `.venv/bin/pb check`.
@@ -45,15 +48,17 @@ src/portfolio_balancer/
 ├── rebalance.py   # contribution allocation: buys + pro-rata remainder — PURE (M3)
 ├── notify.py      # ntfy push via stdlib urllib; injectable opener seam (M4)
 ├── history.py     # local run history (JSON, capped) for pb history (M5)
+├── alerting.py    # dedupe decision + ntfy priority + alert-state JSON — PURE (v2 M6)
 ├── record.py      # comment-preserving line-based YAML editor for pb buy
-└── cli.py         # pb entrypoint: check / plan / paycheck / history / buy / send-test-alert
+└── cli.py         # pb entrypoint: check / plan / paycheck / history / buy /
+                   #   send-test-alert / alert
 
 tests/             # pytest; no network
 ```
 
 Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
-`test_state.py`, `test_drift.py`, `test_rebalance.py`,
-`test_notify.py`, `test_history.py`, `test_buy.py`, `test_cli.py`.
+`test_state.py`, `test_drift.py`, `test_rebalance.py`, `test_notify.py`,
+`test_history.py`, `test_alerting.py`, `test_buy.py`, `test_cli.py`.
 
 ## Conventions
 
@@ -72,8 +77,8 @@ Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
 - Money formatting: dollars primary (`$1,337.21`) with approximate share counts in
   parens (`~12.4 sh`); pro-rata splits round to cents with the residue fixed on the
   largest allocation so dollars sum exactly.
-- Milestone scope lives in `PLAN.md`; settled decisions there are not relitigated
-  casually.
+- Milestone scope lives in `PLAN.md` (v1, M0–M5) and `v2PLAN.md` (v2, M6–M8 plus
+  the reactive backlog); settled decisions there are not relitigated casually.
 
 ## Releasing
 

@@ -16,3 +16,7 @@ uv.lock
 
 # Live portfolio config (untracked; copy portfolio.example.yaml to create it)
 portfolio.yaml
+
+# Deployment-specific release config (internal hostnames/IPs -- never commit)
+scripts/release.env
+.env

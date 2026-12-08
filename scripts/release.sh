@@ -15,10 +15,22 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 GITEA_OWNER=jose
 GITEA_REPO=portfolio_balancer
-GITEA_HOST=http://REDACTED
 GH_REPO=MysteriousJose/portfolio_balancer
 GH_REMOTE=github
 MCP_JSON="$HOME/.pi/agent/mcp.json"
+
+# GITEA_HOST is deployment-specific and MUST NOT be committed: it is an
+# internal address. Supply it either by exporting it, or by keeping it in
+# scripts/release.env, which is gitignored:
+#
+#   printf 'GITEA_HOST=https://git.example.com\n' > scripts/release.env
+#
+if [[ -z "${GITEA_HOST:-}" && -f scripts/release.env ]]; then
+  # shellcheck disable=SC1091
+  . scripts/release.env
+fi
+: "${GITEA_HOST:?GITEA_HOST is not set. Export it, or create the gitignored
+scripts/release.env containing: GITEA_HOST=https://your-gitea-host}"
 
 # --- args -------------------------------------------------------------------
 VERSION="" TITLE="" NOTES_FILE="" BUMP=0 DRY=0

@@ -202,7 +202,8 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
 
 Prints the most recent check runs recorded by `pb check` in the local history
 file (`~/.cache/portfolio_balancer/history.json`). Offline — no config needed,
-no prices fetched.
+no prices fetched. (`pb alert` appends to the same file with a `status` key —
+see the `pb alert` section below.)
 
 ```sh
 pb history              # 10 most recent entries, newest first
@@ -284,7 +285,7 @@ recorded at the last alert. The ntfy priority scales with the worst firing breac
 
 ```sh
 pb alert                    # fetch prices, check breaches, send at most one ntfy alert
-pb alert --dry-run          # print per-asset ALERT/suppress decisions; send and write nothing
+pb alert --dry-run          # print per-asset ALERT/suppress decisions; send nothing, write no alert state (a fresh price fetch still refreshes the price cache)
 pb alert --alert-state PATH # use a different alert-state file for this run only
 ```
 
