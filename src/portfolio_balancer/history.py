@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
-from .state import utc_now_iso
+from .state import parse_timestamp_utc, utc_now_iso
 
 DEFAULT_HISTORY_PATH = Path.home() / ".cache" / "portfolio_balancer" / "history.json"
 
@@ -45,13 +45,6 @@ def load_history(path: Path = DEFAULT_HISTORY_PATH) -> list[dict]:
     if not isinstance(raw, list):
         return []
     return [entry for entry in raw if isinstance(entry, dict)]
-
-
-def parse_timestamp_utc(raw: str) -> datetime:
-    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC by
-    convention (state.py, alerting.py, history entries)."""
-    parsed = datetime.fromisoformat(raw)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _entry_timestamp_utc(entry: dict) -> datetime | None:

@@ -1821,6 +1821,24 @@ class TestWatchdogCommand:
     def _config(tmp_path) -> str:
         return _write_config(tmp_path, _holdings_config(ntfy_topic="nightly-test"))
 
+    def test_watchdog_future_dated_entry_clamps_days_ago_at_zero(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        # A timestamp ~1.2 h in the future (host clock skew) must display as
+        # "0.0 days ago", never a negative value — and is trivially not due.
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=-1.2 / 24)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+        assert "0.0 days ago" in out
+        assert "watchdog OK" in out
+
     def test_watchdog_not_due_exits_0_and_sends_nothing(
         self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
     ):

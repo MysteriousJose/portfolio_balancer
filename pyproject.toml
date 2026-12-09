@@ -1,6 +1,6 @@
 [project]
 name = "portfolio-balancer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Tracks a target asset allocation and plans contribution-based rebalancing"
 requires-python = ">=3.11"
 dependencies = [

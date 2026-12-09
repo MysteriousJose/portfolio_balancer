@@ -327,10 +327,12 @@ flags still exit `2` via argparse, as everywhere in the CLI).
 
 ## `pb watchdog`
 
-The safety net for the nightly `pb alert` job. Cron swallows exit codes, so a
-broken nightly job (dead LXC, failed `git pull`, bad config) is otherwise
-silent. `pb watchdog` reads the local history file and decides, from the
-newest successful run, whether the nightly job has gone quiet for too long:
+The safety net for the nightly `pb alert` job. Cron swallows exit codes, so
+a nightly job that stops recording successful runs — price failures, corrupt
+alert state, a missing `ntfy_topic`, failed deliveries, failed `git pull`s —
+is otherwise silent. `pb watchdog` reads the local history file and decides,
+from the newest successful run, whether the nightly job has gone quiet for
+too long:
 due when the newest successful run is at least **3 days** old (entries with
 `status: error` never count; legacy `pb check` entries without a `status` key
 do), or when no successful run is recorded at all. When due, it sends one
@@ -348,6 +350,12 @@ pb watchdog --dry-run # print exactly what would happen and why; send nothing
   every night — that is the intended behavior.
 - A firing ping needs `ntfy_topic` in the config; `--dry-run` works without
   it.
+- Two failure modes are out of reach by construction: a **bad config** (the
+  `ntfy_topic` lives in the config that failed to parse, so the watchdog
+  exits 1 without pinging — though `pb alert` still records the failure as a
+  `status: error` history entry) and a **dead host** (a watchdog cron line
+  on the same machine as the nightly job dies with it). See
+  `docs/deployment.md` §4.
 
 ### Exit codes
 

@@ -61,7 +61,8 @@ src/portfolio_balancer/
 ├── alerting.py     # NEW: pure dedupe decision (state, drift, now) -> per-asset alert?
 │                   #        + priority mapping (threshold multiples -> 3/4/5). No I/O.
 ├── state.py        # EXTEND: alert-state JSON alongside prices.json
-│                   #        (load/save; same dumb pattern, same failure mode)
+│                   #        (load/save; same dumb pattern, same failure mode;
+│                   #         as implemented, the helpers live in alerting.py)
 ├── history.py      # EXTEND: error-status run records (already append-only)
 ├── notify.py       # UNCHANGED: priority already an injectable parameter
 └── cli.py          # EXTEND: `pb alert` subcommand, --alert-state override,

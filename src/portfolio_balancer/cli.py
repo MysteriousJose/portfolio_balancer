@@ -66,6 +66,11 @@ NOTIFY_EXIT_CODE = 2
 # kept distinct from exits 1 and 2 so cron can react to drift specifically.
 BREACH_EXIT_CODE = 3
 
+# Watchdog alert identity: single source for the ntfy title and priority so
+# the dry-run prose, the send call, and the confirmation line cannot drift.
+WATCHDOG_TITLE = "Watchdog: nightly portfolio job silent"
+WATCHDOG_PRIORITY = 4
+
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for the `pb` console script. Returns a process exit code."""
@@ -774,8 +779,8 @@ def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
     print(f"watchdog DUE: {detail}")
     if dry_run:
         print(
-            "Would send one ntfy message to the configured topic at "
-            "priority 4, titled 'Watchdog: nightly portfolio job silent'. "
+            f"Would send one ntfy message to the configured topic at "
+            f"priority {WATCHDOG_PRIORITY}, titled '{WATCHDOG_TITLE}'. "
             "Nothing sent."
         )
         return 0
@@ -796,15 +801,18 @@ def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
     try:
         send_ntfy_message(
             config.ntfy_topic,
-            "Watchdog: nightly portfolio job silent",
+            WATCHDOG_TITLE,
             body,
-            priority=4,
+            priority=WATCHDOG_PRIORITY,
         )
     except NotifyError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return NOTIFY_EXIT_CODE
 
-    print(f"Watchdog alert sent to ntfy topic '{config.ntfy_topic}' (priority 4).")
+    print(
+        f"Watchdog alert sent to ntfy topic '{config.ntfy_topic}' "
+        f"(priority {WATCHDOG_PRIORITY})."
+    )
     return 0
 
 

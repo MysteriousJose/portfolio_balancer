@@ -41,12 +41,23 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def parse_timestamp_utc(raw: str) -> datetime:
+    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC by
+    convention (state/alert-state files, history entries).
+
+    Single home for the naive->UTC rule so cache, alert-state, and history
+    parsing cannot drift apart; state.py is the lowest layer (history.py and
+    alerting.py both import from here).
+    """
+    parsed = datetime.fromisoformat(raw)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def format_as_of(iso_timestamp: str) -> str:
     """Format an ISO timestamp for display: '2026-12-04 16:00 UTC'."""
-    parsed = datetime.fromisoformat(iso_timestamp)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    return parse_timestamp_utc(iso_timestamp).astimezone(timezone.utc).strftime(
+        "%Y-%m-%d %H:%M UTC"
+    )
 
 
 def load_cache(path: Path = DEFAULT_CACHE_PATH) -> dict[str, PriceEntry]:
