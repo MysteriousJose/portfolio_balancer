@@ -1954,6 +1954,27 @@ class TestWatchdogCommand:
         assert recorded_sends.calls == []
         assert history_path.read_text(encoding="utf-8") == before
 
+    def test_watchdog_dry_run_without_topic_sends_nothing_and_exits_0(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        # docs/cli.md contract: a firing ping needs ntfy_topic, but --dry-run
+        # works without it (the dry-run branch returns before the topic check).
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=5)
+        before = history_path.read_text(encoding="utf-8")
+        config_path = _write_config(tmp_path, _holdings_config())  # no topic
+
+        exit_code = main(["watchdog", "--dry-run", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "watchdog DUE" in out
+        assert "Would send" in out
+        assert "ntfy_topic" not in out
+        assert recorded_sends.calls == []
+        assert history_path.read_text(encoding="utf-8") == before
+
     def test_watchdog_dry_run_when_not_due_exits_0(
         self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
     ):
