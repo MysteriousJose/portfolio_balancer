@@ -25,6 +25,7 @@ from .history import (
     WATCHDOG_MAX_GAP_DAYS,
     append_history,
     load_history,
+    parse_timestamp_utc,
     watchdog_is_due,
 )
 from .notify import NotifyError, send_ntfy_message
@@ -706,7 +707,7 @@ def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
         print("no successful run recorded")
         detail = "No successful run recorded."
     else:
-        last_ts = _parse_as_utc(last_success["timestamp"])
+        last_ts = parse_timestamp_utc(last_success["timestamp"])
         # Clamp at 0: a future-dated entry (host clock skew) would otherwise
         # print a negative "days ago"; due/not-due is unaffected either way.
         days_ago = max(0.0, (now - last_ts).total_seconds() / 86400)
@@ -815,7 +816,7 @@ def _format_alert_body(
     if stale_entries:
         # Pinned edge case: proceed but mark staleness — a possibly
         # outdated breach alert beats silence.
-        oldest = min(stale_entries, key=lambda entry: _parse_as_utc(entry.as_of))
+        oldest = min(stale_entries, key=lambda entry: parse_timestamp_utc(entry.as_of))
         lines.append(f"STALE (as-of {format_as_of(oldest.as_of)})")
     lines.append("Trade plan:")
     for asset, _record in firing:
@@ -881,7 +882,7 @@ def _dry_run_reason(
     """Human-readable why for one dry-run decision line, per v2PLAN.md M7."""
     if record is None:
         return "ALERT (never alerted)"
-    elapsed = now - _parse_as_utc(record.alerted_at)
+    elapsed = now - parse_timestamp_utc(record.alerted_at)
     days_ago = elapsed.days
     growth = current_abs_drift - record.drift_points
     if fires:
@@ -892,13 +893,6 @@ def _dry_run_reason(
         f"suppress (last alert {days_ago} days ago, "
         f"drift change {growth:.2f} pts < 1.0)"
     )
-
-
-def _parse_as_utc(iso_timestamp: str) -> datetime:
-    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC, the
-    same convention state.py and alerting.py use."""
-    parsed = datetime.fromisoformat(iso_timestamp)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _push_report(config: PortfolioConfig, title: str, body: str) -> int:

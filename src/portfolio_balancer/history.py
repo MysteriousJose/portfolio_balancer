@@ -47,19 +47,22 @@ def load_history(path: Path = DEFAULT_HISTORY_PATH) -> list[dict]:
     return [entry for entry in raw if isinstance(entry, dict)]
 
 
-def _entry_timestamp_utc(entry: dict) -> datetime | None:
-    """The entry's timestamp as tz-aware UTC, or None when missing/unparseable.
+def parse_timestamp_utc(raw: str) -> datetime:
+    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC by
+    convention (state.py, alerting.py, history entries)."""
+    parsed = datetime.fromisoformat(raw)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
-    Naive timestamps are stored in UTC by convention (state.py, alerting.py).
-    """
+
+def _entry_timestamp_utc(entry: dict) -> datetime | None:
+    """The entry's timestamp as tz-aware UTC, or None when missing/unparseable."""
     raw = entry.get("timestamp")
     if not isinstance(raw, str):
         return None
     try:
-        parsed = datetime.fromisoformat(raw)
+        return parse_timestamp_utc(raw)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _is_successful_run(entry: dict) -> bool:
