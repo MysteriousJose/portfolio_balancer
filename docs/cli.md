@@ -321,7 +321,9 @@ pb alert state-create --alert-state PATH # seed a different alert-state file
 Never exits `3`: a fired or suppressed alert is a successful run.
 
 `pb alert state-create` exits `0` (seeded, or already existed and was left
-untouched) or `1` (error, reason on stderr); it never exits `2` or `3`.
+untouched) or `1` (error, reason on stderr — including a non-file at the
+target path); on valid invocations it never exits `2` or `3` (malformed
+flags still exit `2` via argparse, as everywhere in the CLI).
 
 ## `pb watchdog`
 
