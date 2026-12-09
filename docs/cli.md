@@ -291,7 +291,9 @@ pb alert --alert-state PATH # use a different alert-state file for this run only
 
 - Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json` and
   are written only after a successful send, so a failed delivery retries the next
-  night.
+  night. The file must be seeded once before the first run (`echo '{}' > …`):
+  a missing or corrupt file is a loud exit-`1` error, never a silent
+  "never alerted" reset. Full lifecycle: [alert-state.md](alert-state.md).
 - The message body is the drift table plus a trade-plan summary; every non-dry-run
   appends one record to the history file with a `status` key (`ok`/`error`).
 - A firing alert needs `ntfy_topic` in the config; `pb alert --dry-run` works

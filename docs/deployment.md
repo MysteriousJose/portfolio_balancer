@@ -313,8 +313,10 @@ on your workstation or the LXC and must be copied out first). But pb's local
 state lives in the **service user's home cache**, not the repo:
 
 - `~/.cache/portfolio_balancer/alert_state.json` — alert-state records
-  (`alerting.py`); drives the 14-day/+1-point dedupe. Losing it means every
-  currently-breaching asset re-alerts on the first night.
+  (`alerting.py`); drives the 14-day/+1-point dedupe. Losing it does **not**
+  silently re-alert: a missing file is a loud exit-`1` error until you restore
+  it or re-seed `{}` (a re-seed makes every currently-breaching asset
+  re-alert on the first night). Lifecycle: [alert-state.md](alert-state.md).
 - `~/.cache/portfolio_balancer/history.json` — run history (`history.py`);
   loses your record of nightly runs.
 - `~/.cache/portfolio_balancer/prices.json` — price cache (`state.py`);
