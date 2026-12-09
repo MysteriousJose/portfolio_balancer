@@ -213,6 +213,33 @@ uv run pb history
 
 You should see one entry per night, newest first.
 
+### The watchdog cron line
+
+Cron swallows exit codes and there is no MAILTO, so a *dead* nightly job —
+borked LXC, broken deploy key, failed `git pull`, bad config — is completely
+silent unless something else watches. That is what `pb watchdog` is for: a
+second cron line, later in the night, that reads `pb history` and sends one
+ntfy message (priority 4) when the newest successful run is 3 or more days
+old — or when no successful run is recorded at all. The watchdog never
+appends to the history file itself: a self-recorded `ok` entry would reset
+the last-successful-run clock and silence the watchdog forever.
+
+The crontab fragment ships the line commented out, at 22:30 UTC (after the
+22:00 alert). `nightly-alert.sh` hardcodes `pb alert`, so the watchdog calls
+`pb` directly with the same conventions — `git pull --ff-only`, then uv from
+`$HOME/.local/bin`: install it by uncommenting it in `deploy/crontab.example`
+*before* the `sed | crontab -` step above, or add it by hand:
+
+```cron
+30 22 * * * cd <repo-dir> && git pull --ff-only && $HOME/.local/bin/uv run pb watchdog
+```
+
+Verify it before trusting it: `uv run pb watchdog --dry-run` prints the
+last-successful-run status and exactly what it would send (it sends nothing
+and needs no `ntfy_topic`). Watchdog failures follow the same exit codes as
+`pb alert`: `0` on any successful run, `1` config error, `2` notification
+problem (missing `ntfy_topic` or failed delivery).
+
 ## 5. Verification / done criteria
 
 M8 is done when the job runs unattended and either alerts correctly for a week

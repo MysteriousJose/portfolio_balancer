@@ -1790,3 +1790,203 @@ class TestAlertConfigErrorHistory:
         assert recorded_sends.calls == []
         # Dry runs never write history, even when they fail.
         assert not (tmp_path / "history.json").exists()
+
+
+class TestWatchdogCommand:
+    """`pb watchdog`: ntfy-alert when the nightly job has been silent (M-watchdog).
+
+    The watchdog never appends to the history file — a self-recorded 'ok'
+    entry would reset the last-successful-run clock and silence it forever.
+    """
+
+    # 22:30 UTC: the second cron line, after the 22:00 nightly alert.
+    WATCHDOG_NOW = datetime(2026, 12, 5, 22, 30, tzinfo=timezone.utc)
+
+    @staticmethod
+    def _env(monkeypatch, tmp_path, days_since_success: float | None):
+        """Point HISTORY_PATH and _alert_now at test-owned seams; seed the
+        history file. days_since_success=None writes no history file at all."""
+        history_path = tmp_path / "history.json"
+        monkeypatch.setattr(cli, "HISTORY_PATH", history_path)
+        monkeypatch.setattr(cli, "_alert_now", lambda: TestWatchdogCommand.WATCHDOG_NOW)
+        if days_since_success is not None:
+            stamp = (TestWatchdogCommand.WATCHDOG_NOW - timedelta(days=days_since_success)).isoformat()
+            history_path.write_text(
+                json.dumps([{"timestamp": stamp, "status": "ok"}]), encoding="utf-8"
+            )
+        return history_path
+
+    @staticmethod
+    def _config(tmp_path) -> str:
+        return _write_config(tmp_path, _holdings_config(ntfy_topic="nightly-test"))
+
+    def test_watchdog_not_due_exits_0_and_sends_nothing(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=2)
+        before = history_path.read_text(encoding="utf-8")
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert recorded_sends.calls == []
+        assert "last successful run:" in out
+        assert "2.0 days ago" in out
+        assert "watchdog OK" in out
+        # The watchdog never appends to the history file.
+        assert history_path.read_text(encoding="utf-8") == before
+
+    def test_watchdog_due_sends_one_priority_4_message_and_exits_0(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=5)
+        before = history_path.read_text(encoding="utf-8")
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "watchdog DUE" in out
+        assert len(recorded_sends.calls) == 1
+        topic, title, body = recorded_sends.calls[0]
+        assert topic == "nightly-test"
+        assert title == "Watchdog: nightly portfolio job silent"
+        assert "5.0 days ago" in body
+        assert "pb history" in body
+        assert "cron" in body
+        assert recorded_sends.kwargs[0]["priority"] == 4
+        assert "sent" in out
+        assert history_path.read_text(encoding="utf-8") == before
+
+    def test_watchdog_due_with_no_history_records_sends_and_exits_0(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=None)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "no successful run recorded" in out
+        assert len(recorded_sends.calls) == 1
+        body = recorded_sends.calls[0][2]
+        assert "No successful run recorded" in body
+        # The due run still writes nothing to the history file.
+        assert not history_path.exists()
+
+    def test_watchdog_error_status_history_counts_as_no_success(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = tmp_path / "history.json"
+        monkeypatch.setattr(cli, "HISTORY_PATH", history_path)
+        monkeypatch.setattr(cli, "_alert_now", lambda: self.WATCHDOG_NOW)
+        stamp = (self.WATCHDOG_NOW - timedelta(days=1)).isoformat()
+        history_path.write_text(
+            json.dumps([{"timestamp": stamp, "status": "error", "error": "boom"}]),
+            encoding="utf-8",
+        )
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+
+        assert exit_code == 0
+        assert "no successful run recorded" in capsys.readouterr().out
+        assert len(recorded_sends.calls) == 1
+
+    def test_watchdog_due_without_topic_exits_2(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._env(monkeypatch, tmp_path, days_since_success=5)
+        raw = _holdings_config()  # no topic
+        config_path = _write_config(tmp_path, raw)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "ntfy_topic" in captured.err
+        assert recorded_sends.calls == []
+
+    def test_watchdog_notify_failure_exits_2(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        recorded_sends.exception = NotifyError("ntfy POST failed: HTTP 503")
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._env(monkeypatch, tmp_path, days_since_success=5)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+        captured = capsys.readouterr()
+
+        assert exit_code == 2
+        assert "HTTP 503" in captured.err
+
+    def test_watchdog_dry_run_when_due_sends_nothing_and_exits_0(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=5)
+        before = history_path.read_text(encoding="utf-8")
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--dry-run", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "watchdog DUE" in out
+        assert "Would send" in out
+        assert recorded_sends.calls == []
+        assert history_path.read_text(encoding="utf-8") == before
+
+    def test_watchdog_dry_run_when_not_due_exits_0(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        self._env(monkeypatch, tmp_path, days_since_success=2)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--dry-run", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0
+        assert "watchdog OK" in out
+        assert recorded_sends.calls == []
+
+    def test_watchdog_config_error_exits_1(self, capsys, stubbed_prices):
+        exit_code = main(["watchdog", "--config", "/nonexistent/portfolio.yaml"])
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert "not found" in captured.err
+
+    def test_watchdog_appends_nothing_to_history_even_on_send(
+        self, capsys, stubbed_prices, tmp_path, monkeypatch, recorded_sends
+    ):
+        # Explicit regression guard: the watchdog is a reader, never a writer.
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        history_path = self._env(monkeypatch, tmp_path, days_since_success=None)
+        config_path = self._config(tmp_path)
+
+        exit_code = main(["watchdog", "--config", config_path])
+
+        assert exit_code == 0
+        assert len(recorded_sends.calls) == 1
+        assert not history_path.exists()

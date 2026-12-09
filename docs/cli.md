@@ -307,6 +307,38 @@ pb alert --alert-state PATH # use a different alert-state file for this run only
 
 Never exits `3`: a fired or suppressed alert is a successful run.
 
+## `pb watchdog`
+
+The safety net for the nightly `pb alert` job. Cron swallows exit codes, so a
+broken nightly job (dead LXC, failed `git pull`, bad config) is otherwise
+silent. `pb watchdog` reads the local history file and decides, from the
+newest successful run, whether the nightly job has gone quiet for too long:
+due when the newest successful run is at least **3 days** old (entries with
+`status: error` never count; legacy `pb check` entries without a `status` key
+do), or when no successful run is recorded at all. When due, it sends one
+ntfy message at priority 4; when not due, it prints a status line and exits.
+
+```sh
+pb watchdog           # send at most one ntfy ping when the job has been silent
+pb watchdog --dry-run # print exactly what would happen and why; send nothing
+```
+
+- The watchdog **never appends to the history file** — a self-recorded `ok`
+  entry would reset the last-successful-run clock and silence the watchdog
+  forever. It only reads history.
+- No dedupe state: if the job stays broken, the daily cron line re-pings
+  every night — that is the intended behavior.
+- A firing ping needs `ntfy_topic` in the config; `--dry-run` works without
+  it.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Any successful run — not due, due-and-sent, or due-but-dry-run. |
+| `1` | Config error. The reason is printed to stderr. |
+| `2` | A due watchdog with no `ntfy_topic` configured, or the ntfy POST failed. |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

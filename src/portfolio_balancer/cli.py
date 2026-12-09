@@ -20,7 +20,13 @@ from .alerting import (
 )
 from .config import ConfigError, PortfolioConfig, load_config, update_income
 from .drift import AssetDrift, DriftReport, compute_drift
-from .history import DEFAULT_HISTORY_PATH, append_history, load_history
+from .history import (
+    DEFAULT_HISTORY_PATH,
+    WATCHDOG_MAX_GAP_DAYS,
+    append_history,
+    load_history,
+    watchdog_is_due,
+)
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
 from .record import PortfolioEditError, record_cash_increment, record_purchase
@@ -167,6 +173,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print what would or would not alert and why; send nothing, write nothing.",
     )
+    watchdog_parser = subparsers.add_parser(
+        "watchdog",
+        parents=[common],
+        help="Alert via ntfy when the nightly job has been silent for too long.",
+    )
+    watchdog_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print exactly what would happen and why; send nothing.",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -185,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_alert(
             config_path, alert_state=args.alert_state, dry_run=args.dry_run
         )
+    if args.command == "watchdog":
+        return _cmd_watchdog(config_path, dry_run=args.dry_run)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -657,6 +675,88 @@ def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) ->
 
     _append_alert_history(report, prices, True, status="ok")
     print(f"Alert sent to ntfy topic '{config.ntfy_topic}' (priority {priority}).")
+    return 0
+
+
+def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
+    """Watchdog for the nightly job: ntfy-alert when it has gone silent.
+
+    Cron swallows exit codes, so a dead nightly job is otherwise invisible;
+    this reads `pb history` and pings when the newest successful run is at
+    least WATCHDOG_MAX_GAP_DAYS old (or none is recorded). Exit-code contract
+    mirrors `pb alert`: 0 on any successful run (due-and-sent, due-but-dry-run,
+    or not due), NOTIFY_EXIT_CODE for notification problems, 1 for config errors.
+
+    The watchdog deliberately does NOT append its own runs to the history
+    file: a self-recorded 'ok' entry would reset the last-successful-run
+    clock and silence the watchdog forever. No dedupe state either — a daily
+    cron ping while the job stays broken is the intended behavior.
+    """
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    entries = load_history(HISTORY_PATH)
+    now = _alert_now()
+    due, last_success = watchdog_is_due(entries, now)
+
+    if last_success is None:
+        print("no successful run recorded")
+        detail = "No successful run recorded."
+    else:
+        last_ts = _parse_as_utc(last_success["timestamp"])
+        days_ago = (now - last_ts).total_seconds() / 86400
+        print(
+            f"last successful run: {last_success['timestamp']} "
+            f"({days_ago:.1f} days ago)"
+        )
+        detail = (
+            f"No successful run in >= {WATCHDOG_MAX_GAP_DAYS} days "
+            f"(last: {days_ago:.1f} days ago)."
+        )
+
+    if not due:
+        print("watchdog OK — recent successful run.")
+        return 0
+
+    # Reuse `detail` so the console line matches the ntfy body, including the
+    # "no successful run recorded" case.
+    print(f"watchdog DUE: {detail}")
+    if dry_run:
+        print(
+            "Would send one ntfy message to the configured topic at "
+            "priority 4, titled 'Watchdog: nightly portfolio job silent'. "
+            "Nothing sent."
+        )
+        return 0
+
+    if not config.ntfy_topic:
+        print(
+            "error: pb watchdog requires an 'ntfy_topic' in the portfolio "
+            "section of your config",
+            file=sys.stderr,
+        )
+        return NOTIFY_EXIT_CODE
+
+    body = (
+        f"{detail} The nightly portfolio job may be down. "
+        "Check the LXC and cron (crontab -l, container logs), then run "
+        "'pb history' to inspect recent runs."
+    )
+    try:
+        send_ntfy_message(
+            config.ntfy_topic,
+            "Watchdog: nightly portfolio job silent",
+            body,
+            priority=4,
+        )
+    except NotifyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return NOTIFY_EXIT_CODE
+
+    print(f"Watchdog alert sent to ntfy topic '{config.ntfy_topic}' (priority 4).")
     return 0
 
 
