@@ -284,16 +284,27 @@ recorded at the last alert. The ntfy priority scales with the worst firing breac
 (3/4/5 at 1x/2x/3x the threshold).
 
 ```sh
-pb alert                    # fetch prices, check breaches, send at most one ntfy alert
-pb alert --dry-run          # print per-asset ALERT/suppress decisions; send nothing, write no alert state (a fresh price fetch still refreshes the price cache)
-pb alert --alert-state PATH # use a different alert-state file for this run only
+pb alert                          # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run                # print per-asset ALERT/suppress decisions; send nothing, write no alert state (a fresh price fetch still refreshes the price cache)
+pb alert --alert-state PATH       # use a different alert-state file for this run only
+pb alert state-create             # seed the alert-state file with an empty {} if missing; existing file left untouched
+pb alert state-create --alert-state PATH # seed a different alert-state file
 ```
 
 - Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json` and
   are written only after a successful send, so a failed delivery retries the next
-  night. The file must be seeded once before the first run (`echo '{}' > …`):
-  a missing or corrupt file is a loud exit-`1` error, never a silent
-  "never alerted" reset. Full lifecycle: [alert-state.md](alert-state.md).
+  night. The file must be seeded once before the first run (`pb alert
+  state-create`): a missing or corrupt file is a loud exit-`1` error, never a
+  silent "never alerted" reset. Full lifecycle: [alert-state.md](alert-state.md).
+- `pb alert state-create` is the supported seeder and is **idempotent**: if the
+  target file already exists it is left completely untouched, prints
+  `alert state already exists: <path>`, and exits `0`; otherwise it creates the
+  parent directories, writes an empty state `{}` (same format as any other
+  writer), prints `alert state created: <path>`, and exits `0`. Pure local
+  operation — no config, no network, no prices, no history, no ntfy; it works
+  with no `portfolio.yaml` present. On error it prints `error: <reason>` on
+  stderr and exits `1`. The legacy manual `echo '{}'` seed still works, but the
+  command is the supported way; `deploy/bootstrap.sh` runs it automatically.
 - The message body is the drift table plus a trade-plan summary; every non-dry-run
   appends one record to the history file with a `status` key (`ok`/`error`).
 - A firing alert needs `ntfy_topic` in the config; `pb alert --dry-run` works
@@ -308,6 +319,9 @@ pb alert --alert-state PATH # use a different alert-state file for this run only
 | `2` | A firing alert with no `ntfy_topic` configured, or the ntfy POST failed. |
 
 Never exits `3`: a fired or suppressed alert is a successful run.
+
+`pb alert state-create` exits `0` (seeded, or already existed and was left
+untouched) or `1` (error, reason on stderr); it never exits `2` or `3`.
 
 ## `pb watchdog`
 

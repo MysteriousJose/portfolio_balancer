@@ -2,7 +2,8 @@
 
 What the alert-state file is, how it gets created, and what it drives. Implemented
 in `src/portfolio_balancer/alerting.py` (the dedupe math plus the JSON storage
-helpers); the only writer is `pb alert` in `cli.py` (milestones M6/M7). The
+helpers); the writers are `pb alert` in `cli.py` (on send, milestones M6/M7) and
+`pb alert state-create` (the idempotent first seed). The
 command-level contract (flags, exit codes, message format) lives in
 [cli.md](cli.md) §`pb alert`; this doc covers the state itself.
 
@@ -46,19 +47,23 @@ hand-inspectable JSON — one entry per previously-alerted ticker:
 
 ## How it is created
 
-1. **The first seed is manual.** A *missing* file is a hard error — `pb alert`
-   prints `error: Cannot read alert state …` and exits `1`. It is deliberately
-   never treated as "never alerted": a silently-reset state would either re-ping
-   every breached asset every night or, worse, mask the reset. Seed it once
-   before the first real run:
+1. **The first seed is `pb alert state-create`.** A *missing* file is a hard
+   error for `pb alert` itself — it prints `error: Cannot read alert state …`
+   and exits `1`. It is deliberately never treated as "never alerted": a
+   silently-reset state would either re-ping every breached asset every night
+   or, worse, mask the reset. Seed the file once before the first real run:
 
    ```sh
-   mkdir -p ~/.cache/portfolio_balancer
-   echo '{}' > ~/.cache/portfolio_balancer/alert_state.json
+   pb alert state-create
    ```
 
-   `pb alert --dry-run` reads the state too, so even the dry run needs the
-   seed first.
+   The command is idempotent: it creates parent dirs, writes an empty state
+   `{}`, and leaves an existing file completely untouched. `deploy/bootstrap.sh`
+   runs it automatically during LXC setup, so a bootstrapped box is already
+   seeded. (The legacy manual `mkdir -p ~/.cache/portfolio_balancer &&
+   echo '{}' > ~/.cache/portfolio_balancer/alert_state.json` still works, but
+   the command is the supported way.) `pb alert --dry-run` reads the state too,
+   so even the dry run needs the seed first.
 2. **After that, `pb alert` writes it — on send only.** When an alert fires and
    the ntfy POST *succeeds*, `save_alert_state` rewrites the whole file with a
    fresh `AlertRecord` (current absolute drift + the send timestamp) for every
@@ -96,7 +101,8 @@ missing/corrupt file): a wrong `--alert-state` path must not quietly mean
 - **Full reset:** replace the file contents with `{}`. Every currently-breaching
   asset re-alerts on the next run (the intended post-recovery behavior).
 - **After a box rebuild:** restore the file from the state backup (see
-  [deployment.md](deployment.md) §7); if the backup is gone, re-seed with `{}`
+  [deployment.md](deployment.md) §7); if the backup is gone, re-seed with
+  `pb alert state-create` (equivalent to `{}`)
   and expect a one-night re-alert wave for anything still breaching.
 
 ## Tests

@@ -131,7 +131,9 @@ Now run the bootstrap script:
 It is idempotent: it installs [uv](https://docs.astral.sh/uv/) via the official
 installer only if missing, pulls the existing checkout (`git pull --ff-only`;
 would clone from `PB_REPO_URL` if the directory were absent), runs `uv sync`,
-and finishes with a smoke run of `pb alert --dry-run` — that last step needs
+seeds the alert-state file with `pb alert state-create` (idempotent — an
+existing file is left untouched, so re-running is safe), and finishes with a
+smoke run of `pb alert --dry-run` — that last step needs
 the copied `portfolio.yaml` **and** outbound internet (a from-zero box has no
 price cache to fall back on).
 
@@ -315,7 +317,8 @@ state lives in the **service user's home cache**, not the repo:
 - `~/.cache/portfolio_balancer/alert_state.json` — alert-state records
   (`alerting.py`); drives the 14-day/+1-point dedupe. Losing it does **not**
   silently re-alert: a missing file is a loud exit-`1` error until you restore
-  it or re-seed `{}` (a re-seed makes every currently-breaching asset
+  it or re-seed it with `pb alert state-create` (equivalent to `{}`; a
+  re-seed makes every currently-breaching asset
   re-alert on the first night). Lifecycle: [alert-state.md](alert-state.md).
 - `~/.cache/portfolio_balancer/history.json` — run history (`history.py`);
   loses your record of nightly runs.

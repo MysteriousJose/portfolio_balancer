@@ -279,14 +279,16 @@ priority scales with the worst firing breach (3/4/5 at 1x/2x/3x the threshold).
 Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json`
 (`--alert-state PATH` overrides for one run); they are written only after a
 successful send, so a failed delivery retries the next night. A missing or
-corrupt state file is a loud exit-`1` error — seed it once with `{}` before the
-first run; see [docs/alert-state.md](docs/alert-state.md) for the full
-lifecycle. Every non-dry-run
+corrupt state file is a loud exit-`1` error — seed it once with
+`pb alert state-create` (idempotent; `deploy/bootstrap.sh` runs it during
+setup) before the first run; see [docs/alert-state.md](docs/alert-state.md)
+for the full lifecycle. Every non-dry-run
 appends one record to the history file with a `status` key (`ok`/`error`).
 
 ```sh
-pb alert             # fetch prices, check breaches, send at most one ntfy alert
-pb alert --dry-run   # print per-asset ALERT/suppress decisions; send nothing
+pb alert                     # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run           # print per-asset ALERT/suppress decisions; send nothing
+pb alert state-create        # seed the alert-state file idempotently ({}) if missing
 ```
 
 Exit codes: `0` on any successful run (even a breach that fired or was
