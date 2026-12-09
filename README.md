@@ -31,6 +31,7 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 | M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
+| Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
 
 ## Installation
 
