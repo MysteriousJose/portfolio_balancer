@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from portfolio_balancer import cli
+from portfolio_balancer.alerting import load_alert_state
 from portfolio_balancer.cli import main
 from portfolio_balancer.config import ConfigError, load_config
 from portfolio_balancer.notify import NotifyError
@@ -2011,3 +2012,83 @@ class TestWatchdogCommand:
         assert exit_code == 0
         assert len(recorded_sends.calls) == 1
         assert not history_path.exists()
+
+
+class TestAlertStateCreateCommand:
+    """`pb alert state-create`: seed the alert-state file, idempotently."""
+
+    def test_fresh_seed_creates_empty_state_file(
+        self, capsys, tmp_path, monkeypatch
+    ):
+        # Missing parent directory: the seed must create it too.
+        state_path = tmp_path / "nested" / "alert_state.json"
+        monkeypatch.setattr(cli, "ALERT_STATE_PATH", state_path)
+
+        exit_code = main(["alert", "state-create", "--alert-state", str(state_path)])
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert f"alert state created: {state_path}" in captured.out
+        assert json.loads(state_path.read_text(encoding="utf-8")) == {}
+        # The seeded file must load through the normal reader as an empty state.
+        assert load_alert_state(state_path) == {}
+
+    def test_existing_state_file_is_left_untouched(self, capsys, tmp_path):
+        state_path = tmp_path / "alert_state.json"
+        _seed_alert_state(state_path, {"VXUS": (8.5, "2026-12-05T18:00:00+00:00")})
+        before = state_path.read_bytes()
+
+        exit_code = main(
+            ["alert", "state-create", "--alert-state", str(state_path)]
+        )
+        captured = capsys.readouterr()
+
+        assert exit_code == 0
+        assert f"alert state already exists: {state_path}" in captured.out
+        assert state_path.read_bytes() == before
+
+    def test_default_path_is_used_without_flag(self, capsys, tmp_path, monkeypatch):
+        default_path = tmp_path / "default" / "alert_state.json"
+        monkeypatch.setattr(cli, "ALERT_STATE_PATH", default_path)
+
+        exit_code = main(["alert", "state-create"])
+
+        assert exit_code == 0
+        assert f"alert state created: {default_path}" in capsys.readouterr().out
+        assert default_path.is_file()
+
+    def test_runs_without_any_config_file(self, capsys, tmp_path):
+        # Pure local operation: a nonexistent --config must not matter.
+        state_path = tmp_path / "alert_state.json"
+
+        exit_code = main(
+            [
+                "alert",
+                "state-create",
+                "--config",
+                "/nonexistent/portfolio.yaml",
+                "--alert-state",
+                str(state_path),
+            ]
+        )
+
+        assert exit_code == 0
+        assert "alert state created" in capsys.readouterr().out
+        assert state_path.is_file()
+
+    def test_write_error_exits_1(self, capsys, tmp_path, monkeypatch):
+        state_path = tmp_path / "alert_state.json"
+
+        def fail_write(*args, **kwargs):
+            raise OSError("disk on fire")
+
+        monkeypatch.setattr(cli, "save_alert_state", fail_write)
+
+        exit_code = main(
+            ["alert", "state-create", "--alert-state", str(state_path)]
+        )
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert captured.out == ""
+        assert "error: " in captured.err

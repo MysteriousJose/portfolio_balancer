@@ -174,6 +174,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print what would or would not alert and why; send nothing, write nothing.",
     )
+    # Optional subcommand: no subcommand keeps the plain `pb alert` flow.
+    alert_subparsers = alert_parser.add_subparsers(dest="alert_command")
+    alert_state_create_parser = alert_subparsers.add_parser(
+        "state-create",
+        parents=[common],
+        help="Seed the alert-state file with an empty state; never touch an existing one.",
+    )
+    alert_state_create_parser.add_argument(
+        "--alert-state",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Override the alert-state file path to seed.",
+    )
     watchdog_parser = subparsers.add_parser(
         "watchdog",
         parents=[common],
@@ -199,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "buy":
         return _cmd_buy(config_path, args.ticker, args.amount)
     if args.command == "alert":
+        if getattr(args, "alert_command", None) == "state-create":
+            return _cmd_alert_state_create(alert_state=args.alert_state)
         return _cmd_alert(
             config_path, alert_state=args.alert_state, dry_run=args.dry_run
         )
@@ -557,6 +572,27 @@ def _alert_now() -> datetime:
     stored alert timestamps resolve to UTC.
     """
     return datetime.now(timezone.utc)
+
+
+def _cmd_alert_state_create(*, alert_state: Path | None) -> int:
+    """`pb alert state-create`: seed the alert-state file with an empty state.
+
+    Pure local operation: never loads portfolio.yaml, fetches prices, appends
+    history, or sends notifications. Idempotent — an existing file is left
+    completely untouched. Uses alerting.save_alert_state so the on-disk format
+    matches every other writer (including parent-directory creation).
+    """
+    state_path = alert_state if alert_state is not None else ALERT_STATE_PATH
+    try:
+        if state_path.exists():
+            print(f"alert state already exists: {state_path}")
+            return 0
+        save_alert_state({}, state_path)
+    except (AlertStateError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"alert state created: {state_path}")
+    return 0
 
 
 def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) -> int:
