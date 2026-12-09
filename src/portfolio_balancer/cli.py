@@ -584,9 +584,18 @@ def _cmd_alert_state_create(*, alert_state: Path | None) -> int:
     """
     state_path = alert_state if alert_state is not None else ALERT_STATE_PATH
     try:
-        if state_path.exists():
+        if state_path.is_file():
             print(f"alert state already exists: {state_path}")
             return 0
+        if state_path.exists():
+            # A directory (or other non-regular file) at the target can never
+            # hold the state; seeding into it is impossible and silently
+            # exiting 0 would mask the misconfiguration.
+            print(
+                f"error: alert state path exists but is not a file: {state_path}",
+                file=sys.stderr,
+            )
+            return 1
         save_alert_state({}, state_path)
     except (AlertStateError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)

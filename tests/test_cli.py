@@ -2017,12 +2017,9 @@ class TestWatchdogCommand:
 class TestAlertStateCreateCommand:
     """`pb alert state-create`: seed the alert-state file, idempotently."""
 
-    def test_fresh_seed_creates_empty_state_file(
-        self, capsys, tmp_path, monkeypatch
-    ):
+    def test_fresh_seed_creates_empty_state_file(self, capsys, tmp_path):
         # Missing parent directory: the seed must create it too.
         state_path = tmp_path / "nested" / "alert_state.json"
-        monkeypatch.setattr(cli, "ALERT_STATE_PATH", state_path)
 
         exit_code = main(["alert", "state-create", "--alert-state", str(state_path)])
         captured = capsys.readouterr()
@@ -2092,3 +2089,19 @@ class TestAlertStateCreateCommand:
         assert exit_code == 1
         assert captured.out == ""
         assert "error: " in captured.err
+
+    def test_directory_at_target_exits_1(self, capsys, tmp_path):
+        # A directory can never hold the state; seeding must not pretend
+        # success (and must not touch the directory).
+        state_dir = tmp_path / "alert_state.json"
+        state_dir.mkdir()
+
+        exit_code = main(
+            ["alert", "state-create", "--alert-state", str(state_dir)]
+        )
+        captured = capsys.readouterr()
+
+        assert exit_code == 1
+        assert captured.out == ""
+        assert "not a file" in captured.err
+        assert state_dir.is_dir()
