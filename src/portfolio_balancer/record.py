@@ -111,7 +111,7 @@ def record_purchase(
         if new_cash < 0:
             raise PortfolioEditError(
                 f"{path}: 'cash' is {previous_cash:g} but the purchase costs "
-                f"{cash_dollars:g}; update the cash line before recording this buy"
+                f"{cash_dollars:g}; update the cash line before recording this change"
             )
 
     # All edits validated: apply them. The cash rewrite must come first:
@@ -309,7 +309,7 @@ def _reject_duplicate_section_keys(
     if cash_count > 1:
         raise PortfolioEditError(
             f"{path}: 'cash' appears {cash_count} times in the 'portfolio' "
-            "section — remove the duplicates before recording this buy"
+            "section — remove the duplicates before recording this change"
         )
 
 

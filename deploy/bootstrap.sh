@@ -49,10 +49,14 @@ else
     git clone "$PB_REPO_URL" "$REPO_DIR"
 fi
 
-# 3. Dependencies + smoke run.
+# 3. Dependencies + alert-state seed + smoke run.
 cd "$REPO_DIR"
 log "syncing dependencies with uv"
 uv sync
+
+# Idempotent: state-create leaves an existing alert-state file untouched.
+log "seeding alert state: uv run pb alert state-create"
+uv run pb alert state-create
 
 log "smoke run: uv run pb alert --dry-run"
 uv run pb alert --dry-run

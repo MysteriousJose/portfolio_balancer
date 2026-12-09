@@ -21,7 +21,7 @@ each milestone is small, runnable, and testable; review energy goes into the mat
 | Dedupe logic | Pure function over `(state, current_drift, now)` with an **injected clock**; tests first, like `drift.py`/`rebalance.py` |
 | ntfy priority | **3 / 4 / 5 at 1× / 2× / 3× the drift threshold**, driven by the worst asset's absolute drift |
 | Alert message | Per-asset drift table + trade plan summary (title + body), per v1 PLAN's pinned policy |
-| Failure policy | **Quiet on failure**: failed runs append to `pb history` with an error status and exit nonzero; cron swallows it. Watchdog ("alert if no successful run in 3 days") is reactive, not built now |
+| Failure policy | **Quiet on failure**: failed runs append to `pb history` with an error status and exit nonzero; cron swallows it. Watchdog ("alert if no successful run in 3 days") is built as `pb watchdog` |
 | `pb alert` exit code | **0 on any successful run**, breach or not — alerting is its job. (Unlike `check`/`plan`, which exit 3 on breach.) Nonzero only on errors |
 | Schedule | **22:00 UTC fixed, year-round** — after close in both seasons, yfinance daily bars settled, zero DST logic |
 | Runtime | **Persistent Proxmox LXC** (Debian 12 template), single-purpose box. `crontab` entry: `git pull && uv run pb alert` |
@@ -113,7 +113,7 @@ It takes plain data in, returns plain decisions out; all I/O stays in `cli.py`.
 
 | Item | Promote when | Shape |
 |---|---|---|
-| Watchdog alert | History shows no successful run in ≥ 3 days | Second cron line reading `pb history`; ~20 lines |
+| ~~Watchdog alert~~ **(built)** | ~~History shows no successful run in ≥ 3 days~~ | Done: `pb watchdog` + the commented 22:30 UTC cron line (docs/deployment.md §4) |
 | Ephemeral LXC (fun refactor) | Nightly job proven stable and you want the idle-RAM back | Host script: `pct create` from pre-baked template (uv + repo + deps cached) → run → `pct push`/`pull` alert state back to host → `pct destroy`. Contained; nothing in v2 blocks it |
 | Broker holdings import | Manual YAML edits start hurting | `pb import <csv>`, dry-run + diff, rewrites `positions`. No API/auth subsystem |
 | Stooq price fallback | Yahoo flakes are observed (fetch failures / stale fallbacks) | Small `prices.py` swap behind the same seam |

@@ -16,3 +16,11 @@
 
 # 22:00 UTC nightly drift alert
 0 22 * * * <repo-dir>/deploy/nightly-alert.sh
+
+# 22:30 UTC watchdog: ping ntfy when the nightly job has been silent for
+# 3+ days (cron swallows failures, so a dead nightly job is otherwise
+# silent). nightly-alert.sh hardcodes `pb alert`, so this line invokes pb
+# directly with the same conventions: git pull, then uv from $HOME/.local/bin
+# (cron's PATH does not include it). Commented out by default — uncomment
+# after verifying `uv run pb watchdog --dry-run` works on the box.
+# 30 22 * * * cd <repo-dir> && git pull --ff-only && $HOME/.local/bin/uv run pb watchdog
