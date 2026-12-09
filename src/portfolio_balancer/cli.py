@@ -707,7 +707,9 @@ def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
         detail = "No successful run recorded."
     else:
         last_ts = _parse_as_utc(last_success["timestamp"])
-        days_ago = (now - last_ts).total_seconds() / 86400
+        # Clamp at 0: a future-dated entry (host clock skew) would otherwise
+        # print a negative "days ago"; due/not-due is unaffected either way.
+        days_ago = max(0.0, (now - last_ts).total_seconds() / 86400)
         print(
             f"last successful run: {last_success['timestamp']} "
             f"({days_ago:.1f} days ago)"
