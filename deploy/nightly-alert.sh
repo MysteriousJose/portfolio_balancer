@@ -3,7 +3,9 @@
 # Must work with cron's minimal PATH (/usr/bin:/bin): uv lives in
 # $HOME/.local/bin, so resolve it explicitly. Exits with pb's own exit code
 # (0 ok — alert sent, suppressed, or no breach; 1 config/data error; 2
-# notification failure; never 3).
+# notification failure; never 3). A failed `git pull --ff-only` is the one
+# exception: set -e exits with git's code before pb runs, so pb never gets
+# to record that failure (docs/deployment.md §6).
 set -euo pipefail
 
 if command -v uv >/dev/null 2>&1; then

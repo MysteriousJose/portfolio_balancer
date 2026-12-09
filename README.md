@@ -17,6 +17,8 @@ your income base, adding the amount to your cash line. `pb buy` records a trade 
 holdings and decrementing cash. Notifications push the report to ntfy via `--notify` and `pb send-test-alert`.
 `pb alert` is the nightly job: it checks for drift breaches and pings ntfy at most
 once per breach, deduped per asset (14-day window or 1-point drift growth).
+`pb watchdog` is its safety net: a second cron line that reads the local history
+and pings ntfy when the history shows no successful run for 3 or more days.
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -29,6 +31,7 @@ once per breach, deduped per asset (14-day window or 1-point drift growth).
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 | M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
+| Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
 
 ## Installation
 
@@ -275,17 +278,39 @@ The message body is the drift table plus a trade-plan summary, and its ntfy
 priority scales with the worst firing breach (3/4/5 at 1x/2x/3x the threshold).
 Alert-state records live in `~/.cache/portfolio_balancer/alert_state.json`
 (`--alert-state PATH` overrides for one run); they are written only after a
-successful send, so a failed delivery retries the next night. Every non-dry-run
+successful send, so a failed delivery retries the next night. A missing or
+corrupt state file is a loud exit-`1` error — seed it once with
+`pb alert state-create` (idempotent; `deploy/bootstrap.sh` runs it during
+setup) before the first run; see [docs/alert-state.md](docs/alert-state.md)
+for the full lifecycle. Every non-dry-run
 appends one record to the history file with a `status` key (`ok`/`error`).
 
 ```sh
-pb alert             # fetch prices, check breaches, send at most one ntfy alert
-pb alert --dry-run   # print per-asset ALERT/suppress decisions; send nothing
+pb alert                     # fetch prices, check breaches, send at most one ntfy alert
+pb alert --dry-run           # print per-asset ALERT/suppress decisions; send nothing
+pb alert state-create        # seed the alert-state file idempotently ({}) if missing
 ```
 
 Exit codes: `0` on any successful run (even a breach that fired or was
 suppressed), `1` for config/price/alert-state errors, `2` for a missing
 `ntfy_topic` or a failed delivery — never `3`.
+
+### `pb watchdog`
+
+The safety net for the nightly job. Cron swallows exit codes, so a dead
+nightly job is otherwise silent; `pb watchdog` reads the local history file
+and, when the newest successful run is 3 or more days old (or none is
+recorded), sends one ntfy message at priority 4 hinting to check the LXC/cron
+and `pb history`. It never appends to the history file itself — a
+self-recorded 'ok' entry would reset the last-successful-run clock and
+silence the watchdog forever. Exit codes mirror `pb alert`: `0` on any
+successful run (not due, due-and-sent, or due-but-dry-run), `1` for config
+errors, `2` for a missing `ntfy_topic` or a failed delivery.
+
+```sh
+pb watchdog           # send at most one ntfy ping when the job has been silent
+pb watchdog --dry-run # print exactly what would happen and why; send nothing
+```
 
 ### Prices and caching
 
@@ -343,6 +368,7 @@ Full CLI reference: [docs/cli.md](docs/cli.md).
 ## Roadmap / design notes
 
 Docs: [CLI reference](docs/cli.md) · [prices & cache](docs/prices.md) ·
+[alert state](docs/alert-state.md) ·
 [development](docs/development.md) · [deployment](docs/deployment.md) ·
 [releasing](docs/release.md).
 
@@ -360,5 +386,5 @@ The plan (see `PLAN.md` for the full version) settles on:
   landed — `deploy/` ships the LXC bootstrap script, the cron wrapper, and a
   crontab fragment, with the from-zero runbook in [docs/deployment.md](docs/deployment.md).
 - **v2 backlog** (reactive — promoted when they become real needs, see
-  `v2PLAN.md`): watchdog alert for silent nights, ephemeral LXC, broker CSV holdings
+  `v2PLAN.md`): ephemeral LXC, broker CSV holdings
   import, Stooq price fallback, relative drift, dividends and tax-lot-aware selling.

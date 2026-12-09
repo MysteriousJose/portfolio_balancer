@@ -131,7 +131,9 @@ Now run the bootstrap script:
 It is idempotent: it installs [uv](https://docs.astral.sh/uv/) via the official
 installer only if missing, pulls the existing checkout (`git pull --ff-only`;
 would clone from `PB_REPO_URL` if the directory were absent), runs `uv sync`,
-and finishes with a smoke run of `pb alert --dry-run` — that last step needs
+seeds the alert-state file with `pb alert state-create` (idempotent — an
+existing file is left untouched, so re-running is safe), and finishes with a
+smoke run of `pb alert --dry-run` — that last step needs
 the copied `portfolio.yaml` **and** outbound internet (a from-zero box has no
 price cache to fall back on).
 
@@ -213,6 +215,53 @@ uv run pb history
 
 You should see one entry per night, newest first.
 
+### The watchdog cron line
+
+Cron swallows exit codes and there is no MAILTO, so a nightly job that stops
+recording successes is invisible unless something else watches. That is what
+`pb watchdog` is for: a second cron line, later in the night, that reads
+`pb history` and sends one ntfy message (priority 4) when the newest
+successful run is 3 or more days old — or when no successful run is recorded
+at all. It catches the failure modes that leave the history quiet: repeated
+price-fetch failures, corrupt alert state, a missing `ntfy_topic`, failed
+deliveries — and failed `git pull`s too, because the watchdog line chains
+with `;` on purpose: a broken pull (deploy key, network) must not skip the
+watchdog, which reads the local history file and needs no fresh code. The
+watchdog never appends to the history file itself: a self-recorded `ok`
+entry would reset the last-successful-run clock and silence the watchdog
+forever.
+
+Two failure modes are out of reach by construction:
+
+- **Bad config**: `ntfy_topic` lives inside the very config that failed to
+  parse, so `pb watchdog` cannot load it and exits 1 without pinging. The
+  failure is still recorded — every non-dry-run `pb alert` logs config
+  failures as `status: error` history entries — but nothing pings. Check
+  `pb history` after config changes.
+- **A dead host**: if the watchdog cron line lives in the same container as
+  the nightly job, it dies with it. Container death needs separate
+  monitoring.
+
+The crontab fragment ships the line commented out, at 22:30 UTC (after the
+22:00 alert). `nightly-alert.sh` hardcodes `pb alert`, so the watchdog calls
+`pb` directly — `git pull --ff-only;` (semicolon: pull failures must not
+skip it), then uv from `$HOME/.local/bin` (assumes bootstrap.sh's default
+install location; edit the line if uv lives elsewhere, since cron's PATH
+does not include `~/.local/bin`). Treat this line as **required**, not
+optional — it is the only external alert channel for pre-`pb` failures
+(missing uv or repo, failed pull): uncomment it in `deploy/crontab.example`
+*before* the `sed | crontab -` step above, or add it by hand:
+
+```cron
+30 22 * * * cd <repo-dir> && git pull --ff-only; $HOME/.local/bin/uv run pb watchdog
+```
+
+Verify it before trusting it: `uv run pb watchdog --dry-run` prints the
+last-successful-run status and exactly what it would send (it sends nothing
+and needs no `ntfy_topic`). Watchdog failures follow the same exit codes as
+`pb alert`: `0` on any successful run, `1` config error, `2` notification
+problem (missing `ntfy_topic` or failed delivery).
+
 ## 5. Verification / done criteria
 
 M8 is done when the job runs unattended and either alerts correctly for a week
@@ -226,6 +275,10 @@ or stays correctly quiet for a week. Concretely, check after several nights:
   not print it.
 - A manual `uv run pb alert --dry-run` shows sane per-asset decisions
   (drift values consistent with the price table).
+- The watchdog cron line is installed and verified (`pb watchdog --dry-run`
+  prints the last-successful-run status and what it would send). It is the
+  only alert channel for failures that happen before `pb` runs — do not skip
+  it.
 - On a breaching night, the ntfy notification arrives (priority 3/4/5 scaled
   with the worst drift); on a quiet week, no notifications arrive and nothing
   looks wrong.
@@ -256,7 +309,10 @@ The wrapper chains `git pull --ff-only && uv run pb alert`: if the pull fails,
 output (no MAILTO). Typical cause: local divergence on the box — a local
 commit or a locally-modified tracked file — which makes a fast-forward
 impossible. The pull failing also usually means the deploy key
-or network broke. Fix by hand: `cd <repo-dir> && git pull --ff-only` (resolve
+or network broke. The failed pull leaves no history entry, so it surfaces as
+a history gap — and once the gap reaches 3 days the watchdog line (§4) pings
+ntfy, because it chains with `;` and still runs against the last-good
+checkout. Fix by hand: `cd <repo-dir> && git pull --ff-only` (resolve
 any divergence manually), verify `uv run pb alert --dry-run` works, and check
 `pb history` the next morning for the restored nightly record.
 
@@ -286,8 +342,11 @@ on your workstation or the LXC and must be copied out first). But pb's local
 state lives in the **service user's home cache**, not the repo:
 
 - `~/.cache/portfolio_balancer/alert_state.json` — alert-state records
-  (`alerting.py`); drives the 14-day/+1-point dedupe. Losing it means every
-  currently-breaching asset re-alerts on the first night.
+  (`alerting.py`); drives the 14-day/+1-point dedupe. Losing it does **not**
+  silently re-alert: a missing file is a loud exit-`1` error until you restore
+  it or re-seed it with `pb alert state-create` (equivalent to `{}`; a
+  re-seed makes every currently-breaching asset
+  re-alert on the first night). Lifecycle: [alert-state.md](alert-state.md).
 - `~/.cache/portfolio_balancer/history.json` — run history (`history.py`);
   loses your record of nightly runs.
 - `~/.cache/portfolio_balancer/prices.json` — price cache (`state.py`);

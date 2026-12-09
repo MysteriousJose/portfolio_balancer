@@ -20,7 +20,14 @@ from .alerting import (
 )
 from .config import ConfigError, PortfolioConfig, load_config, update_income
 from .drift import AssetDrift, DriftReport, compute_drift
-from .history import DEFAULT_HISTORY_PATH, append_history, load_history
+from .history import (
+    DEFAULT_HISTORY_PATH,
+    WATCHDOG_MAX_GAP_DAYS,
+    append_history,
+    load_history,
+    parse_timestamp_utc,
+    watchdog_is_due,
+)
 from .notify import NotifyError, send_ntfy_message
 from .prices import fetch_prices_best_effort
 from .record import PortfolioEditError, record_cash_increment, record_purchase
@@ -58,6 +65,11 @@ NOTIFY_EXIT_CODE = 2
 # Exit code for a drift breach (any asset at or past the alert threshold),
 # kept distinct from exits 1 and 2 so cron can react to drift specifically.
 BREACH_EXIT_CODE = 3
+
+# Watchdog alert identity: single source for the ntfy title and priority so
+# the dry-run prose, the send call, and the confirmation line cannot drift.
+WATCHDOG_TITLE = "Watchdog: nightly portfolio job silent"
+WATCHDOG_PRIORITY = 4
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -167,6 +179,29 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print what would or would not alert and why; send nothing, write nothing.",
     )
+    # Optional subcommand: no subcommand keeps the plain `pb alert` flow.
+    alert_subparsers = alert_parser.add_subparsers(dest="alert_command")
+    alert_state_create_parser = alert_subparsers.add_parser(
+        "state-create",
+        parents=[common],
+        help="Seed the alert-state file with an empty state; never touch an existing one.",
+    )
+    alert_state_create_parser.add_argument(
+        "--alert-state",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Override the alert-state file path to seed.",
+    )
+    watchdog_parser = subparsers.add_parser(
+        "watchdog",
+        parents=[common],
+        help="Alert via ntfy when the nightly job has been silent for too long.",
+    )
+    watchdog_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print exactly what would happen and why; send nothing.",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -182,9 +217,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "buy":
         return _cmd_buy(config_path, args.ticker, args.amount)
     if args.command == "alert":
+        if getattr(args, "alert_command", None) == "state-create":
+            return _cmd_alert_state_create(alert_state=args.alert_state)
         return _cmd_alert(
             config_path, alert_state=args.alert_state, dry_run=args.dry_run
         )
+    if args.command == "watchdog":
+        return _cmd_watchdog(config_path, dry_run=args.dry_run)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 
@@ -540,6 +579,36 @@ def _alert_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _cmd_alert_state_create(*, alert_state: Path | None) -> int:
+    """`pb alert state-create`: seed the alert-state file with an empty state.
+
+    Pure local operation: never loads portfolio.yaml, fetches prices, appends
+    history, or sends notifications. Idempotent — an existing file is left
+    completely untouched. Uses alerting.save_alert_state so the on-disk format
+    matches every other writer (including parent-directory creation).
+    """
+    state_path = alert_state if alert_state is not None else ALERT_STATE_PATH
+    try:
+        if state_path.is_file():
+            print(f"alert state already exists: {state_path}")
+            return 0
+        if state_path.exists():
+            # A directory (or other non-regular file) at the target can never
+            # hold the state; seeding into it is impossible and silently
+            # exiting 0 would mask the misconfiguration.
+            print(
+                f"error: alert state path exists but is not a file: {state_path}",
+                file=sys.stderr,
+            )
+            return 1
+        save_alert_state({}, state_path)
+    except (AlertStateError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    print(f"alert state created: {state_path}")
+    return 0
+
+
 def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) -> int:
     """M7: the nightly alert run — a dedupe-gated ntfy push for drift breaches.
 
@@ -660,6 +729,93 @@ def _cmd_alert(config_path: Path, *, alert_state: Path | None, dry_run: bool) ->
     return 0
 
 
+def _cmd_watchdog(config_path: Path, *, dry_run: bool) -> int:
+    """Watchdog for the nightly job: ntfy-alert when it has gone silent.
+
+    Cron swallows exit codes, so a dead nightly job is otherwise invisible;
+    this reads `pb history` and pings when the newest successful run is at
+    least WATCHDOG_MAX_GAP_DAYS old (or none is recorded). Exit-code contract
+    mirrors `pb alert`: 0 on any successful run (due-and-sent, due-but-dry-run,
+    or not due), NOTIFY_EXIT_CODE for notification problems, 1 for config errors.
+
+    The watchdog deliberately does NOT append its own runs to the history
+    file: a self-recorded 'ok' entry would reset the last-successful-run
+    clock and silence the watchdog forever. No dedupe state either — a daily
+    cron ping while the job stays broken is the intended behavior.
+    """
+    try:
+        config = load_config(config_path)
+    except ConfigError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    entries = load_history(HISTORY_PATH)
+    now = _alert_now()
+    due, last_success = watchdog_is_due(entries, now)
+
+    if last_success is None:
+        print("no successful run recorded")
+        detail = "No successful run recorded."
+    else:
+        last_ts = parse_timestamp_utc(last_success["timestamp"])
+        # Clamp at 0: a future-dated entry (host clock skew) would otherwise
+        # print a negative "days ago"; due/not-due is unaffected either way.
+        days_ago = max(0.0, (now - last_ts).total_seconds() / 86400)
+        print(
+            f"last successful run: {last_success['timestamp']} "
+            f"({days_ago:.1f} days ago)"
+        )
+        detail = (
+            f"No successful run in >= {WATCHDOG_MAX_GAP_DAYS} days "
+            f"(last: {days_ago:.1f} days ago)."
+        )
+
+    if not due:
+        print("watchdog OK — recent successful run.")
+        return 0
+
+    # Reuse `detail` so the console line matches the ntfy body, including the
+    # "no successful run recorded" case.
+    print(f"watchdog DUE: {detail}")
+    if dry_run:
+        print(
+            f"Would send one ntfy message to the configured topic at "
+            f"priority {WATCHDOG_PRIORITY}, titled '{WATCHDOG_TITLE}'. "
+            "Nothing sent."
+        )
+        return 0
+
+    if not config.ntfy_topic:
+        print(
+            "error: pb watchdog requires an 'ntfy_topic' in the portfolio "
+            "section of your config",
+            file=sys.stderr,
+        )
+        return NOTIFY_EXIT_CODE
+
+    body = (
+        f"{detail} The nightly portfolio job may be down. "
+        "Check the LXC and cron (crontab -l, container logs), then run "
+        "'pb history' to inspect recent runs."
+    )
+    try:
+        send_ntfy_message(
+            config.ntfy_topic,
+            WATCHDOG_TITLE,
+            body,
+            priority=WATCHDOG_PRIORITY,
+        )
+    except NotifyError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return NOTIFY_EXIT_CODE
+
+    print(
+        f"Watchdog alert sent to ntfy topic '{config.ntfy_topic}' "
+        f"(priority {WATCHDOG_PRIORITY})."
+    )
+    return 0
+
+
 def _append_alert_history(
     report: DriftReport | None,
     prices: dict[str, float],
@@ -713,7 +869,7 @@ def _format_alert_body(
     if stale_entries:
         # Pinned edge case: proceed but mark staleness — a possibly
         # outdated breach alert beats silence.
-        oldest = min(stale_entries, key=lambda entry: _parse_as_utc(entry.as_of))
+        oldest = min(stale_entries, key=lambda entry: parse_timestamp_utc(entry.as_of))
         lines.append(f"STALE (as-of {format_as_of(oldest.as_of)})")
     lines.append("Trade plan:")
     for asset, _record in firing:
@@ -779,7 +935,7 @@ def _dry_run_reason(
     """Human-readable why for one dry-run decision line, per v2PLAN.md M7."""
     if record is None:
         return "ALERT (never alerted)"
-    elapsed = now - _parse_as_utc(record.alerted_at)
+    elapsed = now - parse_timestamp_utc(record.alerted_at)
     days_ago = elapsed.days
     growth = current_abs_drift - record.drift_points
     if fires:
@@ -790,13 +946,6 @@ def _dry_run_reason(
         f"suppress (last alert {days_ago} days ago, "
         f"drift change {growth:.2f} pts < 1.0)"
     )
-
-
-def _parse_as_utc(iso_timestamp: str) -> datetime:
-    """ISO timestamp as tz-aware UTC; naive stamps are stored in UTC, the
-    same convention state.py and alerting.py use."""
-    parsed = datetime.fromisoformat(iso_timestamp)
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
 
 def _push_report(config: PortfolioConfig, title: str, body: str) -> int:

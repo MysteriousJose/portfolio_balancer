@@ -51,14 +51,14 @@ src/portfolio_balancer/
 ├── alerting.py    # dedupe decision + ntfy priority + alert-state JSON — PURE (v2 M6)
 ├── record.py      # comment-preserving line-based YAML editor for pb buy
 └── cli.py         # pb entrypoint: check / plan / paycheck / history / buy /
-                   #   send-test-alert / alert
+                   #   send-test-alert / alert / watchdog
 
 tests/             # pytest; no network
 ```
 
 Per-milestone test files mirror the modules: `test_config.py`, `test_prices.py`,
 `test_state.py`, `test_drift.py`, `test_rebalance.py`, `test_notify.py`,
-`test_history.py`, `test_alerting.py`, `test_buy.py`, `test_cli.py`.
+`test_history.py`, `test_alerting.py`, `test_watchdog.py`, `test_buy.py`, `test_cli.py`.
 
 ## Conventions
 

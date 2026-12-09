@@ -16,3 +16,17 @@
 
 # 22:00 UTC nightly drift alert
 0 22 * * * <repo-dir>/deploy/nightly-alert.sh
+
+# 22:30 UTC watchdog: ping ntfy when the nightly job has been silent for
+# 3+ days (cron swallows failures, so a dead nightly job is otherwise
+# silent). The ';' before the watchdog is deliberate: a failed `git pull`
+# (broken deploy key, network) must NOT skip the watchdog — it reads the
+# local history file and works against the last-good checkout, which is
+# exactly the scenario it exists to catch. nightly-alert.sh hardcodes
+# `pb alert`, so this line invokes pb directly. The uv path assumes
+# bootstrap.sh's default install location ($HOME/.local/bin, which cron's
+# PATH does not include); edit the line if uv lives elsewhere.
+# Treat this line as required, not optional: verify with
+# `uv run pb watchdog --dry-run`, then uncomment it before the
+# `sed | crontab -` install step in docs/deployment.md §4.
+# 30 22 * * * cd <repo-dir> && git pull --ff-only; $HOME/.local/bin/uv run pb watchdog

@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from .state import parse_timestamp_utc
 
 # Pinned v2 policy constants (v2PLAN.md / v1 PLAN.md "v2 alert policy").
 RE_ALERT_INTERVAL = timedelta(days=14)
@@ -65,7 +67,7 @@ def should_alert(
         return False
     if asset_state is None:
         return True
-    alerted_at = _as_utc(datetime.fromisoformat(asset_state.alerted_at))
+    alerted_at = parse_timestamp_utc(asset_state.alerted_at)
     if now - alerted_at >= RE_ALERT_INTERVAL:
         return True
     return (
@@ -152,10 +154,3 @@ def _parse_record(ticker: str, value: object) -> AlertRecord:
             f"{alerted_at!r}"
         ) from exc
     return AlertRecord(drift_points=float(drift), alerted_at=alerted_at)
-
-
-def _as_utc(moment: datetime) -> datetime:
-    """Attach UTC to naive timestamps (state files are written in UTC)."""
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=timezone.utc)
-    return moment
