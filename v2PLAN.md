@@ -5,6 +5,9 @@ v2 makes the nightly loop real — a homelab cron that runs the check, applies t
 rule, and only pings the phone when the breach actually matters. Everything else from
 the v1 backlog stays reactive: promoted only when its trigger condition occurs.
 
+v3 (localhost web UI) and v4 (AppImage desktop app) are planned in
+[v3PLAN.md](v3PLAN.md) and [v4PLAN.md](v4PLAN.md).
+
 Decided via design interview; all decisions below are settled. Same discipline as v1:
 each milestone is small, runnable, and testable; review energy goes into the math.
 

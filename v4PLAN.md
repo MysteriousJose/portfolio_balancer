@@ -1,0 +1,139 @@
+# Portfolio Balancer — v4 Plan
+
+v1–v3: CLI tools, nightly cron alerting on the homelab LXC, and a localhost web UI
+(`pb serve`). v4 makes the thing **installable as a desktop app**: one downloadable
+**AppImage** that a non-terminal user can double-click, with the portfolio editor,
+drift dashboard, and plan views in a real window.
+
+The load-bearing idea: **v4 does not rewrite v3's UI.** The app is a thin native shell
+that embeds the same FastAPI app (or, fallback, launches it as a local server and opens
+a webview on it) and bundles the whole Python engine with it. One codebase, one math
+engine, three shapes: CLI, server, app.
+
+Same discipline as v1–v3: each milestone is small, runnable, and testable; the pure
+modules stay untouched; review energy goes into the packaging, which is where the
+surprises live.
+
+---
+
+## Settled decisions (do not relitigate without reason)
+
+| Question | Decision |
+|---|---|
+| v4 scope | **Desktop distribution only.** New features are limited to what the app shape needs (first-run experience, config location discovery, single-instance behavior). The homelab cron path and the web UI are untouched |
+| Packaging target | **AppImage (x86_64 Linux) is the v4 deliverable.** Flatpak is a pinned-backlog item, not a milestone; Windows/macOS are explicitly out until someone asks |
+| GUI toolkit | **pywebview** (single dependency, uses the system GTK/WebKit2GTK webview on Linux) wrapping the **v3 FastAPI app** served in-process on a random localhost port. No PyQt/PySide, no Electron, no Tauri/Rust, no npm. The UI investment made in v3 is reused verbatim |
+| Why not Qt | A native-Qt rebuild would mean a second UI to maintain and a second set of drift-table bugs. pywebview keeps *one* template tree as the single source of UI truth. If the system webview ever proves unusable, the escape hatch is a bundled Chromium via Electron later — that's a rebuild, so it stays in the backlog |
+| Bundling | **python-appimage** (recipe-based, manylinux wheels inside) producing a self-contained AppImage with Python, deps, and the package frozen in. `pyproject.toml` gains a `desktop` dependency group (pywebview, build tooling) — base install stays light |
+| App entry point | `pb gui` subcommand (or `portfolio-balancer` console script): boots the app factory on `127.0.0.1:<random free port>`, opens the webview window, single-instance guarded by a lock file |
+| Config location | App mode reads the **same `portfolio.yaml` discovery** as the CLI (cwd → `~/.config/portfolio_balancer/`). First run with no config: the app shows a **setup page** (form: tickers, targets, threshold, contribution) that writes a valid `portfolio.yaml` via `config.py` validation — the only write the app makes besides its own state |
+| Auth model | Inherits v3's: loopback bind, no auth. The random port + loopback-only bind is the boundary. The window is the user's own session |
+| Alerting | **Unchanged and not owned by the app.** Nightly alerting stays the homelab cron's job; the app *displays* alert state and can run a dry-run rehearsal, but there is no tray notification and no in-app cron. A desktop machine isn't on 22:00 UTC duty |
+| Update story | AppImage has no auto-update in v4: the release pipeline (existing `scripts/release.sh` + Gitea/GitHub releases) gains an AppImage artifact, and users re-download. Pinned backlog: `AppImageUpdate`/zsync if this hurts |
+| Testing | The FastAPI TestClient suite from v3 runs unchanged inside the bundle (smoke test in CI: build AppImage → run `pb gui --self-test` headless → exit 0). GUI itself is verified by hand per milestone, like the homelab milestones |
+
+### The v4 headline
+
+A user downloads `PortfolioBalancer-x.y.z-amd64.AppImage`, double-clicks, and gets a
+window showing drift, breach badges, the paycheck plan form, alert state, and history —
+the v3 UI in a native window, with the engine bundled inside. No Python, no `uv`, no
+terminal. On the homelab box, nothing changes: `pb serve` and the cron still work,
+because the app is a consumer of the same modules, never a fork of them.
+
+Edge cases:
+- **No display (headless CI / SSH)**: `pb gui` fails loudly with a clear message;
+  `--self-test` mode exists precisely so CI can verify the bundle without a window.
+- **Second instance**: lock file in `~/.cache/portfolio_balancer/` → focus the existing
+  window / print the existing URL, never double-bind.
+- **WebKit2GTK missing** (minimal distros): app fails loudly with the exact package
+  name to install (`libwebkit2gtk-4.1` / `gir1.2-webkit`), same fail-loudly discipline
+  as the price cache.
+- **Config written from the setup page** must round-trip: load it back through
+  `config.py` and diff before declaring success — never leave a user with a config the
+  CLI then rejects.
+
+---
+
+## Architecture delta
+
+```
+src/portfolio_balancer/
+├── web/app.py          # REUSE v3: create_app(...) — v4 adds a first-run/setup route
+│                       #            (only when config is missing) and a /healthz probe
+├── gui.py              # NEW: pywebview bootstrap — free-port pick, in-process uvicorn
+│                       #        thread, webview window, single-instance lock, --self-test
+├── cli.py              # EXTEND: `pb gui` subcommand + `--self-test` flag
+└── everything else     # UNCHANGED — no new math, no second UI
+
+build/
+├── portfolio-balancer.AppImage.yml   # NEW: python-appimage recipe (app dir, deps,
+│                                     #        desktop file, icon, run script -> pb gui)
+└── icon.png                          # NEW: simple asset icon (placeholder-able)
+
+scripts/release.sh      # EXTEND: build + attach the AppImage to the release
+```
+
+`gui.py` is the only new runtime module and it should stay under ~100 lines: it owns
+no state, computes nothing, renders nothing. If it grows logic, that logic belongs in
+`web/` or a pure module where it can be tested.
+
+---
+
+## Milestones (each ends with something runnable)
+
+### M13 — `pb gui` on a dev machine
+- `gui.py`: pick a free loopback port, run uvicorn in a daemon thread against
+  `create_app`, open a pywebview window, clean shutdown when the window closes.
+- Single-instance lock file; `--self-test` boots the server, probes `/healthz`, exits
+  0/1 without opening a window.
+- ✅ Done when: `pb gui` on the dev machine shows the real portfolio in a window and
+  `pb gui --self-test` exits 0 headlessly.
+
+### M14 — First-run experience
+- Missing-config detection in the app factory → setup page (form: tickers, targets,
+  threshold, contribution) → validated write via `config.py` → reload into dashboard.
+- Round-trip verification (load back + diff) before success; CLI accepts the written
+  file without complaint (`pb check` immediately works on it).
+- ✅ Done when: on a clean machine with no config, the app walks a first-time user to
+  a working dashboard, and the resulting YAML is CLI-clean.
+
+### M15 — AppImage build
+- python-appimage recipe: manylinux wheels for `portfolio-balancer[desktop]`, run
+  script invoking `pb gui`, `.desktop` file + icon; build produces
+  `PortfolioBalancer-<version>-x86_64.AppImage`.
+- CI check (Gitea Actions): build on tag → run inside a headless container with
+  xvfb → `--self-test` green.
+- `scripts/release.sh` + `docs/release.md`: AppImage joins the wheel/sdist as a
+  release artifact.
+- ✅ Done when: a tagged release produces an AppImage that, on a clean Debian box with
+  only WebKit2GTK installed, opens the dashboard.
+
+### M16 — Dogfood + docs
+- Run the AppImage as the daily driver for a week: paycheck planning from the window,
+  alert-state viewing, and it never fights the homelab cron over shared state files
+  (it must not — verify paths are per-machine caches, not synced files).
+- `docs/desktop.md`: install, WebKit2GTK prerequisite, the no-auto-update caveat, and
+  the honest statement that alerting lives on the homelab.
+- ✅ Done when: the AppImage is the installed answer on the desktop for a week.
+
+---
+
+## Reactive backlog (pinned triggers, not built)
+
+| Item | Promote when | Shape |
+|---|---|---|
+| Flatpak | AppImage users hit sandbox/portal friction, or a distro pushes Flatpak | Same `create_app` core; flatpak manifest + freedesktop portal for config dir. The webview-in-a-shell design ports cleanly |
+| Tray icon + breach notifications | You check the window rarely and want the drift *to* you locally | StatusNotifier (pywebview is headless-friendly here) reading alert state; explicitly **not** a second alerting engine — display-only, dedupe still belongs to cron |
+| Auto-update (AppImageUpdate/zsync) | Re-downloading releases actually becomes annoying | Release pipeline emits zsync; in-app update check against the Gitea/GitHub release API |
+| Windows/macOS builds | Someone non-Linux asks | pywebview supports both; the recipe work is the cost, the app code is already portable. Revisit only on a real request |
+| Bundled Chromium (Electron-style) | System WebKit2GTK proves broken across target distros | Rebuild the shell around a bundled browser; keep `web/` as the single UI source so the swap is contained |
+| Native Qt front-end | pywebview's webview is a permanent second-class citizen | Full rewrite of the shell only — never of the math |
+
+---
+
+## AI-assistance workflow per milestone
+
+Same as v1–v3: smallest diff first; `gui.py` stays a dumb bootstrap (no logic to test
+beyond `--self-test`); the v3 TestClient suite is the regression net for every app
+change; packaging milestones (M15) get the review energy — reproducible builds, honest
+CI claims, and docs that state exactly what the AppImage does and does not do.

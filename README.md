@@ -388,3 +388,9 @@ The plan (see `PLAN.md` for the full version) settles on:
 - **v2 backlog** (reactive — promoted when they become real needs, see
   `v2PLAN.md`): ephemeral LXC, broker CSV holdings
   import, Stooq price fallback, relative drift, dividends and tax-lot-aware selling.
+- **v3 — local web UI** (planned, see `v3PLAN.md`): `pb serve` runs a localhost-only
+  web UI (FastAPI + Jinja2 + htmx, no JS build step) over the same engine as the CLI —
+  drift dashboard, plan, paycheck form, alert-state rehearsal, and history pages.
+- **v4 — desktop app** (planned, see `v4PLAN.md`): a downloadable AppImage wrapping
+  the v3 UI in a pywebview window — double-click install, bundled Python, first-run
+  setup page; alerting stays the homelab cron's job.
