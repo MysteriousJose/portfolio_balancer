@@ -1,0 +1,28 @@
+# Optional systemd unit for `pb serve` — the read-only web UI on the LXC.
+# Template with <user> placeholders only; real hostnames, IPs, and usernames
+# never appear in this repo. Substitute <user> into a copy under
+# /etc/systemd/system/pb-serve.service (do not edit the tracked file in
+# place — a dirty tracked file breaks the nightly git pull --ff-only, see
+# docs/deployment.md §4). Full instructions: docs/deployment.md §5.
+#
+# The unit deliberately binds 127.0.0.1 only: `pb serve` has no
+# authentication, and the localhost bind is the entire security model.
+# Reach it from a laptop via SSH tunnel, never by widening --host.
+#
+# Logs go to the systemd journal (default): journalctl -u pb-serve
+
+[Unit]
+Description=portfolio-balancer web UI (pb serve, localhost only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=<user>
+WorkingDirectory=/home/<user>/portfolio_balancer
+ExecStart=/home/<user>/.local/bin/uv run pb serve --host 127.0.0.1 --port 8377
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

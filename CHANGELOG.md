@@ -4,6 +4,33 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
+## Unreleased
+
+### Added
+
+- **`pb serve`** — a read-only local web view over the same engine the CLI
+  uses (same config parser, price cache, drift math, rebalance planner, and
+  alert-state verdicts; no new math). `--host` defaults to `127.0.0.1` and
+  `--port` to `8377`; before the server starts, `pb serve` trial-binds the
+  address and, if it is taken, prints
+  `error: cannot serve on <host>:<port> — address already in use` and exits
+  `1`. There is no authentication — localhost-only binding is the security
+  model, and overriding `--host` exposes the UI to the network at your own
+  risk.
+- Five pages: **Dashboard** (`/` — total portfolio value, per-asset weights
+  vs targets, signed drift, breach markers, and a STALE badge when any price
+  came from the cache), **Plan** (`/plan` — the same two-line contribution
+  guidance `pb plan` prints), **Paycheck** (`/paycheck`), **Alerts** (`/alerts`
+  — per-asset alert-state records and the live `should_alert` verdict with its
+  reason, the `pb alert --dry-run` story), and **History** (`/history` — the
+  last 20 runs, newest first, with BREACH markers).
+- An htmx paycheck form (`POST /plan/paycheck`) that recomputes the plan
+  against the entered income and renders the result in the page — nothing is
+  persisted, no trading, no notifications.
+- The invariant the whole UI is built on: the only write any request performs
+  is refreshing the local price cache with fresh quotes — `portfolio.yaml`,
+  the history file, and the alert-state file are never written.
+
 ## 0.2.0 — homelab deployment + watchdog
 
 ### Added

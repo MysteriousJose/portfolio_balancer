@@ -7,10 +7,12 @@ This runbook is the full from-zero recipe — the box is disposable in principle
 well enough to rebuild it on a fresh container.
 
 Placeholders used throughout: `<gitea-host>`, `<user>`, `<repo>` (the Gitea
-repository), `<CTID>`, `<storage>`. Real hostnames, IPs, topics,
+repository), `<CTID>`, `<storage>`, `<lxc-host>` (the LXC's address on the
+homelab network). Real hostnames, IPs, topics,
 and credentials never appear in this repo.
 
-The repo side ships two scripts and a crontab fragment under `deploy/`:
+The repo side ships two scripts, a crontab fragment, and an optional systemd
+unit under `deploy/`:
 
 - `deploy/bootstrap.sh` — idempotent first-run setup inside the LXC
   (installs uv if missing, clones or updates the repo, `uv sync`, smoke run).
@@ -18,6 +20,8 @@ The repo side ships two scripts and a crontab fragment under `deploy/`:
   under cron's minimal PATH, `git pull --ff-only`, runs `pb alert`, exits with
   pb's exit code).
 - `deploy/crontab.example` — the crontab fragment for the 22:00 UTC nightly run.
+- `deploy/pb-serve.service` — optional systemd unit template for `pb serve`,
+  the read-only web UI (§5); the nightly cron path is untouched by it.
 
 ## 1. Prerequisites
 
@@ -160,7 +164,7 @@ writes no alert state. (It is not fully write-free: a successful price fetch
 still refreshes the price cache `~/.cache/portfolio_balancer/prices.json`.)
 A dry run never exits `2`: the `ntfy_topic` check is only reached on the
 non-dry-run path, so `pb alert --dry-run` works without it. Exit-code
-meanings are tabled in §6 (`0` success, `1` config/price/alert-state error,
+meanings are tabled in §7 (`0` success, `1` config/price/alert-state error,
 `2` notification failure, `3` never).
 
 Then rehearse the real path once by hand:
@@ -180,7 +184,7 @@ per-user; run as root the job lands in root's crontab with the wrong HOME and
 fails silently. `deploy/crontab.example` ships with a
 `<repo-dir>` placeholder; substitute it into a copy outside the checkout (do
 **not** edit the tracked file in place — a locally-modified tracked file makes
-the nightly `git pull --ff-only` fail, see §6) and load it into cron:
+the nightly `git pull --ff-only` fail, see §7) and load it into cron:
 
 ```sh
 cd <repo-dir>
@@ -262,7 +266,72 @@ and needs no `ntfy_topic`). Watchdog failures follow the same exit codes as
 `pb alert`: `0` on any successful run, `1` config error, `2` notification
 problem (missing `ntfy_topic` or failed delivery).
 
-## 5. Verification / done criteria
+## 5. Serve the web UI (optional)
+
+Optional companion to the nightly job: run `pb serve` as a long-running
+process on the LXC and browse a read-only web view of the portfolio.
+Nothing in this section changes the nightly cron path — `pb alert` and the
+watchdog keep running exactly as in §4, and the UI neither sends
+notifications nor touches alert state. For the page tour and the full
+feature list, see [docs/web-ui.md](web-ui.md); this section covers only the
+homelab side.
+
+**Security model, stated explicitly:** `pb serve` has **no authentication**.
+It is safe only because it binds to `127.0.0.1` by default — nothing off the
+machine can reach it. The unit below pins `--host 127.0.0.1` for exactly
+that reason; do not bind a routable interface without an authenticating
+front proxy. The UI is read-only except that loading pages may refresh the
+price cache with fresh quotes; it never writes `portfolio.yaml`, the history
+file, or the alert-state file.
+
+### Run it as a systemd unit
+
+`deploy/pb-serve.service` ships as a template with `<user>` placeholders.
+Substitute it into a copy under `/etc/systemd/system/` — do **not** edit the
+tracked file in place (same dirty-tracked-file reason as §4) — then enable
+it, as root:
+
+```sh
+sed "s|<user>|pb|g" deploy/pb-serve.service | sudo tee /etc/systemd/system/pb-serve.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now pb-serve
+```
+
+The unit runs `uv run pb serve --host 127.0.0.1 --port 8377` from the repo
+checkout as the same unprivileged service user the cron job uses, with
+`Restart=on-failure`. Logs go to the systemd journal (no extra setup):
+
+```sh
+journalctl -u pb-serve
+```
+
+If the checkout is not at `/home/<user>/portfolio_balancer` (see the
+`PB_REPO_DIR` note in §4), edit `WorkingDirectory` and the `ExecStart` path
+in your installed copy accordingly; the `uv` path assumes bootstrap.sh's
+default install location (`$HOME/.local/bin`).
+
+### Reach it from a laptop
+
+From your laptop, tunnel the port and browse `http://127.0.0.1:8377`:
+
+```sh
+ssh -L 8377:127.0.0.1:8377 <user>@<lxc-host>
+```
+
+The tunnel keeps the localhost-only binding intact. One caveat: the runbook's
+default LXC has no sshd (§2), so this command assumes you have given the
+container an sshd (e.g. `apt install -y openssh-server` inside it, on the
+homelab network only) or you tunnel through whatever access path you already
+use to reach the container.
+
+**Status — do not treat as verified:** the `ssh -L` reachability check on the
+homelab box is still pending; the unit and the tunnel command above are
+documented but not yet confirmed end-to-end on the real LXC (M12's done
+criterion — UI reachable from the laptop and agreeing with the nightly cron's
+view of the world — is unverified). Until that check runs, treat this
+section as the intended setup.
+
+## 6. Verification / done criteria
 
 M8 is done when the job runs unattended and either alerts correctly for a week
 or stays correctly quiet for a week. Concretely, check after several nights:
@@ -287,7 +356,7 @@ Dedupe note: a breaching asset alerts only on its first breach, then at most
 once per 14 days, or early if drift grew ≥ 1 point — so a quiet week *with* a
 breach is normal behavior, not a failure. `pb history` is the ground truth.
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 ### `pb alert` exit codes
 
@@ -326,7 +395,7 @@ ticker with neither a fresh nor a cached price is a hard error (exit `1`,
 recorded as `status: error` in history). Persistent staleness means the LXC
 has lost outbound network to Yahoo — check connectivity from the container.
 
-## 7. Teardown & recreate
+## 8. Teardown & recreate
 
 The box is disposable: if the LXC is corrupted or you want to start clean,
 destroy it on the Proxmox host and redo from step 1:
