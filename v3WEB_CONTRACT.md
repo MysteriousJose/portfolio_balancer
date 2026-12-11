@@ -94,9 +94,11 @@ oldest stale entry's `as_of`, else `None`), `now_dt` (the `now()` datetime),
   `config.contribution.percent_of_income is None` (income override does not
   apply to fixed-contribution configs).
 - **POST `/plan/paycheck`** (form-encoded field `income`: string) →
-  `paycheck.html` with `result=True`. Parse `float(income)`; on `ValueError`
-  or `<= 0` return 200 with `form_error="Enter a positive income amount"`
-  and no plan. Otherwise:
+  `paycheck.html` with `result=True`. Parse `float(income)`; on `ValueError`,
+  a non-finite result (`not math.isfinite(income)` — `float()` also parses
+  `"nan"`/`"inf"`, and `nan <= 0` is False, so a bare `<= 0` test would leak
+  them into the plan), or `<= 0` return 200 with
+  `form_error="Enter a positive income amount"` and no plan. Otherwise:
   `amount, description = resolve_contribution(income_override=income,
   fixed_amount=config.contribution.amount,
   percent_of_income=config.contribution.percent_of_income,
@@ -111,9 +113,13 @@ oldest stale entry's `as_of`, else `None`), `now_dt` (the `now()` datetime),
   `{ticker, weight_percent, target_percent, abs_drift_points, breaching
   (abs >= threshold), fires (alerting.should_alert(states.get(ticker), abs,
   threshold, now)), reason, last_alerted}` where `reason` reuses
-  `cli._dry_run_reason(states.get(ticker), abs_drift_points, threshold, now)`
-  (or `"ALERT (never alerted)"` when no record) and `last_alerted` is the
-  record's `alerted_at` or `"never"`. Also
+  `cli._dry_run_reason(states.get(ticker), abs_drift_points, fires, now)`
+  — the third argument is the `fires` verdict computed above, not `threshold`
+  (the helper's parameter is `fires: bool`; passing the threshold would be
+  truthy for any positive value and contradict the `fires` column) — or
+  `"ALERT (never alerted)"` when there is no record, which is what the helper
+  itself returns for a `None` record. `last_alerted` is the record's
+  `alerted_at` or `"never"`. Also
   `priority_if_sent = alerting.priority_for(max_abs_drift, threshold)` among
   the breaching assets, else `None`.
 - **GET `/history`** → `history.html`. `entries = load_history(history_path)`;

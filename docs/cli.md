@@ -381,18 +381,20 @@ uv run pb serve --host 0.0.0.0 --port 9000
 | `--host HOST` | `127.0.0.1` | Address to bind. The UI has **no authentication**; localhost-only binding is the security model. Binding elsewhere exposes the UI to the network at your own risk. |
 | `--port PORT` | `8377` | Port to serve on. |
 
-Before starting uvicorn, `pb serve` trial-binds the socket; if the port is
-already in use it prints `error: cannot serve on <host>:<port> — address
-already in use` to stderr and exits `1`. The UI never writes to
-`portfolio.yaml`, the history file, or the alert-state file — the only write
-any request performs is refreshing the local price cache.
+Before starting uvicorn, `pb serve` trial-binds the socket; if the bind fails
+it prints `error: cannot serve on <host>:<port> — address already in use` to
+stderr and exits `1`. The bind catches **any** `OSError`, so the same message
+also covers a privileged port (`EACCES`) or an unresolvable `--host` — an
+address already in use is the most common cause, but not the only one. The UI
+never writes to `portfolio.yaml`, the history file, or the alert-state file —
+the only write any request performs is refreshing the local price cache.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
 | `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
-| `1` | The address is already in use (trial-bind failed). |
+| `1` | Trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
 
 ## Notifications (ntfy)
 

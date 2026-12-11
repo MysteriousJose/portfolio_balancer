@@ -16,6 +16,9 @@ uv run pb serve --config ~/my-portfolio.yaml
 
 If the port is already in use, `pb serve` prints
 `error: cannot serve on <host>:<port> — address already in use` and exits `1`.
+Note the trial bind catches **any** `OSError`, so this message is also printed
+for other bind failures — e.g. a privileged port (needs root, `EACCES`) or an
+unresolvable `--host` — and can be misleading when the cause is not a busy port.
 
 ## Security model
 
@@ -45,6 +48,23 @@ localhost-only binding intact.
 | **Paycheck** (`/paycheck`) | Enter a paycheck amount to recompute the plan against that income (the same math as `pb plan --income X`). The result is shown in the page only — nothing is persisted. |
 | **Alerts** (`/alerts`) | One row per asset: current drift, the alert-state record (when it last alerted), and the live `should_alert` verdict with its reason — the dry-run story, the same one `pb alert --dry-run` tells. |
 | **History** (`/history`) | The last 20 runs from the local history file, newest first, with BREACH markers; the same data `pb history` reads. |
+
+## Paycheck form behavior
+
+- **Server-side validation**: the server rejects an income that is `<= 0` **or
+  non-finite** (`nan`/`Infinity`) with the form error
+  `Enter a positive income amount` (HTTP 200, no plan). The form's `min="0"`
+  attribute is client-side only — the server check is the real gate.
+- **No repopulation**: on a validation failure the paycheck page is
+  re-rendered with the error in the result area, but the income input is
+  deliberately **not** repopulated (the POST context carries
+  `submitted_income` per the web contract, but `paycheck.html` never renders
+  it) — retype the amount.
+- **Server errors and htmx**: if the POST hits a server-error path (bad
+  config, or no price available), the server answers HTTP 500 with the error
+  message. htmx (vendored 1.9.12) does not swap 4xx/5xx responses by default,
+  so the paycheck area can appear unresponsive after such a POST; reload the
+  page to see the error.
 
 ## What it does NOT do
 
