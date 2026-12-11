@@ -43,7 +43,7 @@ localhost-only binding intact.
 | **Dashboard** (`/`) | Total portfolio value, per-asset effective weight vs. target, signed drift points, and a breach marker when absolute drift is ≥ `drift_threshold_points`. A STALE badge appears when any price came from the cache instead of a live fetch. |
 | **Plan** (`/plan`) | The same two-line contribution guidance `pb plan` prints: dollars into each underweight to restore targets, plus the pro-rata split of the remainder. |
 | **Paycheck** (`/paycheck`) | Enter a paycheck amount to recompute the plan against that income (the same math as `pb plan --income X`). The result is shown in the page only — nothing is persisted. |
-| **Alerts** (`/alerts`) | One row per asset: current drift, the alert-state record (when it last alerted), and the live `should_alert` verdict with its reason (which surfaces how far drift has moved since) — the dry-run story, the same one `pb alert --dry-run` tells. |
+| **Alerts** (`/alerts`) | One row per asset: current drift, the alert-state record (when it last alerted), and the live `should_alert` verdict with its reason — the dry-run story, the same one `pb alert --dry-run` tells. |
 | **History** (`/history`) | The last 20 runs from the local history file, newest first, with BREACH markers; the same data `pb history` reads. |
 
 ## What it does NOT do
