@@ -9,6 +9,7 @@ never written here.
 
 from __future__ import annotations
 
+import math
 import sys
 from dataclasses import dataclass
 from datetime import datetime
@@ -138,7 +139,10 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             income = float(form.get("income", ""))
         except ValueError:
             income = None
-        if income is None or income <= 0:
+        # float() also parses "nan"/"inf", and `nan <= 0` is False, so
+        # non-finite values must be rejected here; otherwise they flow into
+        # resolve_contribution/make_plan and render a NaN/Infinity plan.
+        if income is None or not math.isfinite(income) or income <= 0:
             # Validation failure: 200 with the form's error message, no plan.
             context = _base_context(seams, data, active="paycheck")
             context.update(

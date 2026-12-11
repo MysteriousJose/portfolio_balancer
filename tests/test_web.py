@@ -229,3 +229,216 @@ def test_serve_reports_port_in_use(tmp_path, capsys):
         f"error: cannot serve on 127.0.0.1:{port} — address already in use"
         in captured.err
     )
+
+
+# ---------------------------------------------------------------------------
+# Contract edge paths (appended; existing tests above are unchanged).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("income", ["nan", "inf"])
+def test_paycheck_post_non_finite_income_rejected(client, income):
+    # float("nan")/float("inf") parse successfully and `nan <= 0` is False,
+    # so the route's math.isfinite guard must treat them exactly like the
+    # invalid case: 200 with the pinned form error, no plan.
+    response = client.post("/plan/paycheck", data={"income": income})
+    assert response.status_code == 200
+    assert "Enter a positive income amount" in response.text
+
+
+# Second config fixture: fixed-contribution model (percent_of_income null).
+FIXED_CONTRIBUTION_RAW = {
+    "portfolio": {
+        "targets": {"VTI": 70, "VXUS": 30},
+        "drift_threshold_points": 3,
+        "contribution": 50,
+        "positions": {"VTI": 10, "VXUS": 20},
+        "cash": 0,
+    }
+}
+
+
+def _persisted_snapshot(config_path, state_paths):
+    """Bytes of config, alert state, and history (the price cache is
+    excluded on purpose: the per-request flow refreshes it on every
+    request; "nothing persisted" means the paycheck result itself never
+    lands in config, history, or alert state)."""
+    result = {"config": config_path.read_bytes() if config_path.exists() else None}
+    for name in ("alert_state_path", "history_path"):
+        path = state_paths[name]
+        result[name] = path.read_bytes() if path.exists() else None
+    return result
+
+
+def test_paycheck_fixed_contribution_note_and_override_ignored(tmp_path, state_paths):
+    config_path = tmp_path / "fixed.yaml"
+    config_path.write_text(
+        yaml.safe_dump(FIXED_CONTRIBUTION_RAW), encoding="utf-8"
+    )
+    client = _make_client(config_path, state_paths)
+
+    response = client.get("/paycheck")
+    assert response.status_code == 200
+    assert (
+        "income override does not apply to fixed-contribution configs"
+        in response.text
+    )
+
+    # Cross-check the expected amount: with percent_of_income null the
+    # fixed amount wins and the income override is ignored.
+    expected_amount, _description = resolve_contribution(
+        income_override=5000.0,
+        fixed_amount=50.0,
+        percent_of_income=None,
+        default_income=None,
+        source_label="paycheck income",
+    )
+    assert expected_amount == 50.0
+
+    before = _persisted_snapshot(config_path, state_paths)
+    response = client.post("/plan/paycheck", data={"income": "5000"})
+    assert response.status_code == 200
+    # Fixed $50.00 wins; the 25%-of-$5,000 amount ($1,250.00) must not appear.
+    assert "$50.00" in response.text
+    assert "1,250.00" not in response.text
+    # Nothing persisted on a fixed-contribution paycheck POST either.
+    assert _persisted_snapshot(config_path, state_paths) == before
+
+
+def test_alerts_shows_banner_when_state_file_is_corrupt(client, state_paths):
+    state_paths["alert_state_path"].write_text("{not valid json", encoding="utf-8")
+    response = client.get("/alerts")
+    assert response.status_code == 200
+    body = response.text
+    assert "Could not load alert state" in body
+    # Rows still render with the empty (error) state: never alerted.
+    assert "ALERT (never alerted)" in body
+
+
+def test_history_renders_twenty_rows_newest_first(client, state_paths, monkeypatch):
+    from datetime import timedelta
+
+    from portfolio_balancer import history as history_module
+
+    # append_history stamps every entry with the real clock (utc_now_iso),
+    # so patch that module-level seam to give the 25 entries distinct,
+    # ordered timestamps.
+    base = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+    stamps = iter(
+        (base + timedelta(minutes=i)).isoformat(timespec="seconds")
+        for i in range(25)
+    )
+    monkeypatch.setattr(history_module, "utc_now_iso", lambda: next(stamps))
+    for _ in range(25):
+        append_history(
+            {
+                "weights_percent": {"VTI": 50.0, "VXUS": 50.0},
+                "drift_points": {"VTI": -20.0, "VXUS": 20.0},
+                "cash_percent": 0.0,
+                "breach": True,
+            },
+            state_paths["history_path"],
+        )
+
+    response = client.get("/history")
+    assert response.status_code == 200
+    body = response.text
+    # Exactly 20 rows: the header row plus 20 data rows.
+    assert body.count("<tr") == 21
+    # Newest first: the newest timestamp is present; the five oldest
+    # (dropped by the 20-entry cap) are absent.
+    assert (base + timedelta(minutes=24)).isoformat(timespec="seconds") in body
+    for dropped in range(5):
+        dropped_ts = (base + timedelta(minutes=dropped)).isoformat(
+            timespec="seconds"
+        )
+        assert dropped_ts not in body
+
+
+def test_dashboard_shows_breach_banner_and_worst_asset(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    body = response.text
+    # Fixture portfolio: both assets breach at 20.0 pts (threshold 3).
+    assert "BREACH" in body
+    # Both assets tie at 20.0 absolute drift; max() keeps the first at a
+    # tie, i.e. VTI (targets order).
+    assert "Worst deviation: VTI at 20.0 pts" in body
+
+
+def test_dashboard_no_breach_when_weights_match_targets(tmp_path, state_paths):
+    # Positions chosen so effective weights equal targets (70/30):
+    # VTI 7 @ $100 = $700, VXUS 6 @ $50 = $300; drift 0.0 pts.
+    config_path = tmp_path / "on-target.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "percent_of_income": 25,
+                    "income": 400,
+                    "positions": {"VTI": 7, "VXUS": 6},
+                    "cash": 0,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _make_client(config_path, state_paths)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "BREACH" not in response.text
+
+
+@pytest.mark.parametrize(
+    ("broken", "expected_message"),
+    [
+        ("missing", "Config file not found"),
+        ("invalid-yaml", "is not valid YAML"),
+    ],
+)
+def test_error_page_shows_config_error_message(
+    tmp_path, state_paths, broken, expected_message
+):
+    if broken == "missing":
+        config_path = tmp_path / "does-not-exist.yaml"
+    else:
+        config_path = tmp_path / "portfolio.yaml"
+        config_path.write_text("portfolio: {targets: [unclosed\n", encoding="utf-8")
+    client = _make_client(config_path, state_paths)
+    response = client.get("/")
+    assert response.status_code == 500
+    assert expected_message in response.text
+
+
+def test_stale_badge_shows_formatted_oldest_as_of(config_path, state_paths):
+    from portfolio_balancer.state import format_as_of
+
+    # Pre-seed the cache with an old as_of and make every live fetch fail,
+    # so both tickers resolve from cache and count as stale.
+    old_as_of = "2026-12-01T09:00:00+00:00"
+    update_cache(
+        {"VTI": 100.0, "VXUS": 50.0},
+        state_paths["cache_path"],
+        as_of=old_as_of,
+    )
+    client = _make_client(config_path, state_paths, fetch_prices=_fetch_failed)
+    response = client.get("/")
+    assert response.status_code == 200
+    body = response.text
+    # The badge carries the formatted oldest as_of, not just the word.
+    assert "STALE" in body
+    assert format_as_of(old_as_of) in body
+    assert f"oldest cached price from {format_as_of(old_as_of)}" in body
+
+
+def test_alerts_shows_priority_if_sent(client):
+    from portfolio_balancer.alerting import priority_for
+
+    # Fixture: both assets breach at 20.0 pts, threshold 3 → 20 >= 3*3 → 5.
+    expected = priority_for(20.0, 3)
+    assert expected == 5
+    response = client.get("/alerts")
+    assert response.status_code == 200
+    assert f"Priority if sent: {expected}" in response.text
