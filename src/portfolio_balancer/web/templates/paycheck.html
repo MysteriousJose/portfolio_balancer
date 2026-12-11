@@ -14,7 +14,7 @@
 {% endif %}
 
 {# Result container: the server-rendered plan (or form_error) on POST; empty on GET. #}
-<div id="paycheck-result">
+<div id="paycheck-result" aria-live="polite">
   {% if form_error %}
   <p class="form-error" role="alert">{{ form_error }}</p>
   {% elif result %}

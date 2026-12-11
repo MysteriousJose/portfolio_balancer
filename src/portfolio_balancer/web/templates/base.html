@@ -191,7 +191,7 @@
     </div>
   </main>
   <footer class="site">
-    <div class="container">as of {{ now_dt }}</div>
+    <div class="container">{% if now_dt %}as of {{ now_dt }}{% endif %}</div>
   </footer>
   <script src="/static/htmx.min.js"></script>
 </body>

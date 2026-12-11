@@ -117,20 +117,22 @@ def live_server(tmp_path):
     )
     thread.start()
 
-    # Poll up to ~10 s for the server to bind and report started.
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline and not server.started:
-        time.sleep(0.05)
-    assert server.started, "uvicorn server did not start within 10 s"
-    assert server.servers, "uvicorn bound no sockets"
-    listening_sockets = server.servers[0].sockets
-    assert listening_sockets, "uvicorn bound no listening sockets"
-    port = listening_sockets[0].getsockname()[1]
-
+    # The startup poll/asserts live inside the try so a failed startup still
+    # runs the shutdown below (no orphaned daemon thread).
     try:
+        # Poll up to ~10 s for the server to bind and report started.
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not server.started:
+            time.sleep(0.05)
+        assert server.started, "uvicorn server did not start within 10 s"
+        assert server.servers, "uvicorn bound no sockets"
+        listening_sockets = server.servers[0].sockets
+        assert listening_sockets, "uvicorn bound no listening sockets"
+        port = listening_sockets[0].getsockname()[1]
+
         yield f"http://127.0.0.1:{port}", server, thread
     finally:
-        # Always shut down, even if an assertion above failed.
+        # Always shut down, even if a startup or test assertion failed.
         server.should_exit = True
         thread.join(timeout=10.0)
         assert not thread.is_alive(), "uvicorn thread did not stop within 10 s"

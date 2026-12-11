@@ -87,9 +87,25 @@ def test_dashboard_renders_expected_totals(client):
     # drift -20.0 / +20.0 pts, both breaching the 3-point threshold.
     assert "2,000.00" in body
     assert "50.0" in body
-    assert "20.0" in body
+    # Signed drift: VTI -20.0, VXUS +20.0 (dashboard renders "%+.1f").
+    assert "-20.0" in body
+    assert "+20.0" in body
     assert "VTI" in body
     assert "VXUS" in body
+    # Fresh prices (stubbed fetch succeeds): no STALE badge.
+    assert "STALE" not in body
+
+
+def test_request_refreshes_price_cache(client, state_paths):
+    # The contract's one permitted write: a page request refreshes the price
+    # cache with fresh quotes, stamped with the injected clock.
+    import json
+
+    client.get("/")
+    cache = json.loads(state_paths["cache_path"].read_text())
+    assert set(cache) == {"VTI", "VXUS"}
+    assert cache["VTI"]["price"] == 100.0
+    assert cache["VTI"]["as_of"] == NOW.isoformat(timespec="seconds")
 
 
 def test_plan_shows_expected_contribution(client, config_path, state_paths):
@@ -103,6 +119,8 @@ def test_plan_shows_expected_contribution(client, config_path, state_paths):
     response = client.get("/plan")
     assert response.status_code == 200
     assert f"{expected_amount:,.2f}" in response.text
+    # Guidance routes every dollar to the underweight (the VTI shortfall).
+    assert "goes to VTI" in response.text
 
 
 def test_paycheck_form_present(client):
@@ -128,7 +146,7 @@ def test_paycheck_post_income_5000(client):
     assert f"{expected_amount:,.2f}" in response.text
 
 
-@pytest.mark.parametrize("income", ["abc", "-5"])
+@pytest.mark.parametrize("income", ["abc", "-5", "0"])
 def test_paycheck_post_invalid_income(client, config_path, state_paths, income):
     def snapshot():
         # cache_path is excluded on purpose: the contract's per-request flow
@@ -159,6 +177,7 @@ def test_alerts_renders_rows(client):
 def test_history_empty_then_renders_appended_entry(client, state_paths):
     response = client.get("/history")
     assert response.status_code == 200
+    assert "No history yet" in response.text
 
     append_history(
         {

@@ -18,6 +18,7 @@ from typing import Callable
 from urllib.parse import parse_qsl
 
 from fastapi import FastAPI, Request
+from starlette.concurrency import run_in_threadpool
 from starlette.templating import Jinja2Templates
 
 from .. import cli
@@ -130,7 +131,11 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
 
     @app.post("/plan/paycheck")
     async def paycheck_post(request: Request):
-        data, error = _load_page(seams)
+        # _load_page does file I/O and (with the default seam) blocking
+        # per-ticker price fetches. Run it off the event loop so this POST
+        # cannot stall the other routes or static asset serving; the other
+        # five routes are sync `def` and get FastAPI's threadpool for free.
+        data, error = await run_in_threadpool(_load_page, seams)
         if error is not None:
             return _error_response(seams, request, error)
 
