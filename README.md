@@ -31,7 +31,15 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 | M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
+| M9 | Web skeleton + Dashboard: `pb serve` + read-only drift view with STALE badge | ✅ done |
+| M10 | Plan + Paycheck pages: paycheck income recomputes the plan; nothing persisted | ✅ done |
+| M11 | Alerts + History pages: dry-run alert verdicts + last-20 runs | ✅ done |
+| M12 | Homelab serve + docs: localhost bind, SSH tunnel, web-ui docs | 🟡 `pb serve` CLI + docs landed; homelab tunnel verification pending |
 | Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
+
+**Web UI:** `pb serve` runs a read-only local web view (dashboard, plan,
+paycheck, alerts, history) over the same engine — no auth, localhost-only by
+default. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Installation
 

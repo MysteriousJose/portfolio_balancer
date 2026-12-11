@@ -365,6 +365,35 @@ pb watchdog --dry-run # print exactly what would happen and why; send nothing
 | `1` | Config error. The reason is printed to stderr. |
 | `2` | A due watchdog with no `ntfy_topic` configured, or the ntfy POST failed. |
 
+## `pb serve`
+
+Serves a read-only local web view of the portfolio (dashboard, plan, paycheck,
+alerts, history) over the same engine as the CLI. See
+[docs/web-ui.md](web-ui.md) for the full page tour and security model.
+
+```sh
+uv run pb serve                    # 127.0.0.1:8377
+uv run pb serve --host 0.0.0.0 --port 9000
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--host HOST` | `127.0.0.1` | Address to bind. The UI has **no authentication**; localhost-only binding is the security model. Binding elsewhere exposes the UI to the network at your own risk. |
+| `--port PORT` | `8377` | Port to serve on. |
+
+Before starting uvicorn, `pb serve` trial-binds the socket; if the port is
+already in use it prints `error: cannot serve on <host>:<port> — address
+already in use` to stderr and exits `1`. The UI never writes to
+`portfolio.yaml`, the history file, or the alert-state file — the only write
+any request performs is refreshing the local price cache.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
+| `1` | The address is already in use (trial-bind failed). |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

@@ -1,0 +1,56 @@
+# Web UI (`pb serve`)
+
+A read-only local web view over the same engine the CLI uses: same config
+parser, same price cache, same drift math (`drift.py`), same rebalance planner
+(`rebalance.py`), same alert-state verdicts (`alerting.py`). No new math —
+every number on a page is produced by the functions `pb check`, `pb plan`, and
+`pb alert` call.
+
+## Starting it
+
+```sh
+uv run pb serve                 # binds 127.0.0.1:8377
+uv run pb serve --port 9000     # different port
+uv run pb serve --config ~/my-portfolio.yaml
+```
+
+If the port is already in use, `pb serve` prints
+`error: cannot serve on <host>:<port> — address already in use` and exits `1`.
+
+## Security model
+
+**There is no authentication.** The security model is that the server binds to
+`127.0.0.1` only, so nothing outside the machine can reach it. Overriding
+`--host` (e.g. `--host 0.0.0.0`) exposes the UI to the network **at your own
+risk** — anyone who can reach the port can read your portfolio and trigger
+price fetches. Do not do that without a front proxy that authenticates.
+
+## Reaching it from another machine (SSH tunnel)
+
+Run the server on the homelab box, then from your laptop:
+
+```sh
+ssh -L 8377:127.0.0.1:8377 user@host
+```
+
+and browse `http://127.0.0.1:8377` on the laptop. The tunnel keeps the
+localhost-only binding intact.
+
+## Page tour
+
+| Page | What it shows |
+|---|---|
+| **Dashboard** (`/`) | Total portfolio value, per-asset effective weight vs. target, signed drift points, and a breach marker when absolute drift is ≥ `drift_threshold_points`. A STALE badge appears when any price came from the cache instead of a live fetch. |
+| **Plan** (`/plan`) | The same two-line contribution guidance `pb plan` prints: dollars into each underweight to restore targets, plus the pro-rata split of the remainder. |
+| **Paycheck** (`/paycheck`) | Enter a paycheck amount to recompute the plan against that income (the same math as `pb plan --income X`). The result is shown in the page only — nothing is persisted. |
+| **Alerts** (`/alerts`) | One row per asset: current drift, the alert-state record (last alerted, drift then), and the live `should_alert` verdict with its reason — the dry-run story, the same one `pb alert --dry-run` tells. |
+| **History** (`/history`) | The last 20 runs from the local history file, newest first, with BREACH markers; the same data `pb history` reads. |
+
+## What it does NOT do
+
+- **No writes** to `portfolio.yaml`, the history file, or the alert-state
+  file. The only write any request performs is refreshing the price cache with
+  fresh quotes.
+- **No trading, no notifications, no cron changes.** The nightly `pb alert`
+  cron path is untouched and continues to run independently.
+- **No accounts, sessions, or auth.** See the security model above.

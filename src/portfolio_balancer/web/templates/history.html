@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}History — portfolio-balancer{% endblock %}
+{% block content %}
+<h1>History</h1>
+
+{% if empty %}
+<p class="note">No history yet.</p>
+{% else %}
+<table>
+  <thead>
+    <tr>
+      <th>Timestamp</th>
+      <th>Run</th>
+      <th>Error</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr{% if row.breach %} class="breach-row"{% endif %}>
+      <td>{{ row.timestamp }}</td>
+      <td><code>{{ row.line }}</code></td>
+      <td>{% if row.error %}{{ row.error }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

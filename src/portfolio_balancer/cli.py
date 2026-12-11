@@ -202,6 +202,32 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print exactly what would happen and why; send nothing.",
     )
+    serve_parser = subparsers.add_parser(
+        "serve",
+        parents=[common],
+        help="Serve a read-only local web view of the portfolio.",
+        description=(
+            "Serve a read-only local web view over the same engine as the "
+            "CLI. WARNING: the UI has NO authentication; binding to localhost "
+            "only is the security model. Overriding --host exposes the UI to "
+            "the network at your own risk."
+        ),
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help=(
+            "Address to bind (default: 127.0.0.1). The UI has no "
+            "authentication — localhost-only binding is the security model; "
+            "binding elsewhere exposes it to the network at your own risk."
+        ),
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=8377,
+        help="Port to serve on (default: 8377).",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -224,7 +250,36 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "watchdog":
         return _cmd_watchdog(config_path, dry_run=args.dry_run)
+    if args.command == "serve":
+        return _cmd_serve(config_path, host=args.host, port=args.port)
     return _cmd_plan(config_path, args.income, notify=args.notify)
+
+
+def _cmd_serve(config_path: Path, *, host: str, port: int) -> int:
+    """Serve the read-only web UI via uvicorn; 0 on success, 1 if port busy.
+
+    The trial bind happens BEFORE importing the web package so the
+    port-in-use path works even when web/app.py is absent (and so the rest
+    of the CLI never needs uvicorn at import time).
+    """
+    import socket
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, port))
+    except OSError:
+        print(
+            f"error: cannot serve on {host}:{port} — address already in use",
+            file=sys.stderr,
+        )
+        return 1
+
+    import uvicorn
+
+    from .web.app import create_app
+
+    uvicorn.run(create_app(config_path), host=host, port=port, log_level="info")
+    return 0
 
 
 def _cmd_check(config_path: Path, *, notify: bool) -> int:

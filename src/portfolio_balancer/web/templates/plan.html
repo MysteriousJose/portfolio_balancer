@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Plan — portfolio-balancer{% endblock %}
+{% block content %}
+<h1>Contribution plan</h1>
+
+<p>Deploying <strong>${{ "{:,.2f}".format(amount) }}</strong> ({{ description }}).</p>
+<p class="note">Target split: {{ split_label }}</p>
+
+<h2>Guidance</h2>
+<pre class="guidance">{% for line in guidance_lines %}{{ line }}{{ "\n" if not loop.last else "" }}{% endfor %}</pre>
+{% endblock %}
