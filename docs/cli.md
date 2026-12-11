@@ -381,6 +381,9 @@ uv run pb serve --host 0.0.0.0 --port 9000
 | `--host HOST` | `127.0.0.1` | Address to bind. The UI has **no authentication**; localhost-only binding is the security model. Binding elsewhere exposes the UI to the network at your own risk. |
 | `--port PORT` | `8377` | Port to serve on. |
 
+`--port` must be between 1 and 65535; an out-of-range value is rejected with
+`error: --port must be between 1 and 65535` and exit `1`.
+
 Before starting uvicorn, `pb serve` trial-binds the socket; if the bind fails
 it prints `error: cannot serve on <host>:<port> — address already in use` to
 stderr and exits `1`. The bind catches **any** `OSError`, so the same message
@@ -394,7 +397,7 @@ the only write any request performs is refreshing the local price cache.
 | Code | Meaning |
 |---|---|
 | `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
-| `1` | Trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
+| `1` | Invalid `--port` (outside 1–65535), or trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
 
 ## Notifications (ntfy)
 

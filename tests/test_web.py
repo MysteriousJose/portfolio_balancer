@@ -172,6 +172,10 @@ def test_alerts_renders_rows(client):
     body = response.text
     assert "VTI" in body
     assert "VXUS" in body
+    # The fixture has no alert-state file: a benign info note, not the error
+    # banner (issue #42).
+    assert "Could not load alert state" not in body
+    assert "pb alert state-create" in body
 
 
 def test_history_empty_then_renders_appended_entry(client, state_paths):
@@ -248,6 +252,30 @@ def test_serve_reports_port_in_use(tmp_path, capsys):
         f"error: cannot serve on 127.0.0.1:{port} — address already in use"
         in captured.err
     )
+
+
+@pytest.mark.parametrize("port", ["0", "-1", "99999"])
+def test_serve_rejects_out_of_range_port(tmp_path, capsys, port):
+    # Issue #39: out-of-range ports used to raise an uncaught OverflowError
+    # from bind(); they must be rejected cleanly with exit 1 instead.
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(yaml.safe_dump(CONFIG_RAW), encoding="utf-8")
+
+    exit_code = cli.main(
+        [
+            "serve",
+            "--config",
+            str(config_path),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            port,
+        ]
+    )
+
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert f"error: --port must be between 1 and 65535, got {port}" in captured.err
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +360,22 @@ def test_alerts_shows_banner_when_state_file_is_corrupt(client, state_paths):
     assert "Could not load alert state" in body
     # Rows still render with the empty (error) state: never alerted.
     assert "ALERT (never alerted)" in body
+
+
+def test_alerts_missing_state_file_shows_info_note_not_error(client, state_paths):
+    # Issue #42: a never-created state file (FileNotFoundError under the
+    # AlertStateError) must render the benign note, not the error banner.
+    assert not state_paths["alert_state_path"].exists()
+
+    response = client.get("/alerts")
+
+    assert response.status_code == 200
+    body = response.text
+    assert "No alert state yet" in body
+    assert "pb alert state-create" in body
+    assert "Could not load alert state" not in body
+    # Rows still render with the empty state: never alerted.
+    assert "ALERT (never alerted)" in response.text
 
 
 def test_history_renders_twenty_rows_newest_first(client, state_paths, monkeypatch):

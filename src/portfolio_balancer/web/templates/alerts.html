@@ -3,7 +3,11 @@
 {% block content %}
 <h1>Alerts</h1>
 
-{% if state_error %}
+{% if state_missing %}
+<p class="note">No alert state yet — the file appears when the first alert
+fires. Seed it with <code>pb alert state-create</code> if you want the state
+file in place now.</p>
+{% elif state_error %}
 <p class="banner-warn" role="alert">Could not load alert state: {{ state_error }}</p>
 {% endif %}
 

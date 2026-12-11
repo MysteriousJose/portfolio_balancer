@@ -31,6 +31,16 @@ summary.
   is refreshing the local price cache with fresh quotes — `portfolio.yaml`,
   the history file, and the alert-state file are never written.
 
+### Changed
+
+- `pb serve --port` now rejects out-of-range ports (outside 1–65535) with a
+  clean `error: --port must be between 1 and 65535` and exit `1`, instead of
+  an uncaught `OverflowError` traceback from the trial bind (issue #39).
+- The Alerts page no longer shows a "Could not load alert state" error banner
+  when the alert-state file simply doesn't exist yet (no alert has fired on
+  this machine); it shows an info note pointing at `pb alert state-create`.
+  Genuine corruption still shows the error banner (issue #42).
+
 ## 0.2.0 — homelab deployment + watchdog
 
 ### Added

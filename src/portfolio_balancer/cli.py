@@ -256,13 +256,25 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_serve(config_path: Path, *, host: str, port: int) -> int:
-    """Serve the read-only web UI via uvicorn; 0 on success, 1 if port busy.
+    """Serve the read-only web UI via uvicorn; 0 on success, 1 on an
+    out-of-range port or a failed trial bind.
 
     The trial bind happens BEFORE importing the web package so the
     port-in-use path works even when web/app.py is absent (and so the rest
     of the CLI never needs uvicorn at import time).
     """
     import socket
+
+    # Out-of-range ports would raise OverflowError (not OSError) from bind(),
+    # producing a traceback instead of a clean error (issue #39); reject them
+    # up front. Port 0 is excluded: it would ask the OS for an ephemeral
+    # port, which the trial bind cannot meaningfully pre-check for uvicorn.
+    if not 1 <= port <= 65535:
+        print(
+            f"error: --port must be between 1 and 65535, got {port}",
+            file=sys.stderr,
+        )
+        return 1
 
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:

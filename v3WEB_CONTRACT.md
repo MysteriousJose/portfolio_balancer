@@ -109,7 +109,11 @@ oldest stale entry's `as_of`, else `None`), `now_dt` (the `now()` datetime),
   only write on any request is the price-cache update in step 2.
 - **GET `/alerts`** → `alerts.html`. Load alert state:
   `states = load_alert_state(alert_state_path)`, `state_error = None`, or
-  `({}, str(exc))` on `AlertStateError`. One row per `report.assets` asset:
+  `({}, str(exc))` on `AlertStateError` — except when the exception's cause
+  is `FileNotFoundError` (the state file has never been created): then
+  `state_error` stays `None` and `state_missing = True`, and `alerts.html`
+  renders an info note pointing at `pb alert state-create` instead of the
+  error banner. One row per `report.assets` asset:
   `{ticker, weight_percent, target_percent, abs_drift_points, breaching
   (abs >= threshold), fires (alerting.should_alert(states.get(ticker), abs,
   threshold, now)), reason, last_alerted}` where `reason` reuses
@@ -154,7 +158,11 @@ must say: read-only local view of the same engine; **no authentication**;
 localhost-only binding is the security model; overriding `--host` exposes the
 UI to the network at your own risk.
 
-Behavior: before starting uvicorn, trial-bind a socket to `(host, port)`; on
+Behavior: reject out-of-range ports first — if `port` is not in `1..65535`,
+print `error: --port must be between 1 and 65535, got {port}` to stderr and
+return 1 (an out-of-range port would otherwise raise `OverflowError`, not
+`OSError`, from `bind()`). Otherwise, before starting uvicorn, trial-bind a
+socket to `(host, port)`; on
 `OSError` print `error: cannot serve on {host}:{port} — address already in use`
 to stderr and return 1. Otherwise lazily `import uvicorn` and
 `from .web.app import create_app`, run

@@ -191,9 +191,15 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             return _error_response(seams, request, error)
         try:
             states = load_alert_state(seams.alert_state_path)
-            state_error = None
+            state_error, state_missing = None, False
         except AlertStateError as exc:
-            states, state_error = {}, str(exc)
+            states = {}
+            # A state file that was never created (no alert has fired on this
+            # machine yet) is benign: surface it as an info note, not the
+            # error banner. Anything else — corrupt JSON, bad records,
+            # unreadable file — stays an error (issue #42).
+            state_missing = isinstance(exc.__cause__, FileNotFoundError)
+            state_error = None if state_missing else str(exc)
 
         threshold = data.config.drift_threshold_points
         rows = []
@@ -226,6 +232,7 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
         context.update(
             rows=rows,
             state_error=state_error,
+            state_missing=state_missing,
             priority_if_sent=priority_if_sent,
         )
         return seams.templates.TemplateResponse(request, "alerts.html", context)
