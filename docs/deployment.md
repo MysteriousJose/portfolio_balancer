@@ -6,10 +6,9 @@ This runbook is the full from-zero recipe — the box is disposable in principle
 (see [Teardown & recreate](#teardown--recreate)), so every step is documented
 well enough to rebuild it on a fresh container.
 
-Placeholders used throughout: `<gitea-host>`, `<user>`, `<repo>` (the Gitea
-repository), `<CTID>`, `<storage>`, `<lxc-host>` (the LXC's address on the
-homelab network). Real hostnames, IPs, topics,
-and credentials never appear in this repo.
+Placeholders used throughout: `<user>`, `<CTID>`, `<storage>`, `<lxc-host>`
+(the LXC's address on the homelab network). Real private hostnames, IPs,
+topics, and credentials never appear in this repo.
 
 The repo side ships two scripts, a crontab fragment, and an optional systemd
 unit under `deploy/`:
@@ -69,39 +68,17 @@ adduser --disabled-password --gecos "" pb
 usermod -aG sudo pb   # optional, for admin convenience
 ```
 
-### SSH read-only deploy key
+### Repository access: none needed
 
-As the new user, generate a dedicated keypair:
+The repo is mirrored publicly on GitHub at
+`https://github.com/MysteriousJose/portfolio_balancer`. The LXC clones and
+pulls over anonymous HTTPS: no deploy key, no credentials on the box, and
+nothing to configure here. `portfolio.yaml` is gitignored, so your real
+holdings are not in the mirror.
 
-```sh
-ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519_gitea -N ""
-```
-
-Add the public key as a **deploy key with read-only access** on the `<user>/<repo>`
-repository on `<gitea-host>` (Gitea repo → Settings → Deploy Keys → Add Deploy
-Key; leave "Restrict by..." / write access off). The deploy scripts assume the
-key already works; they never create keys or touch ssh config.
-
-Because the key uses a custom filename, ssh will not try it by default — wire
-it up once, by hand, in your own `~/.ssh/config` (the scripts deliberately
-never do this for you):
-
-```sh
-cat >> ~/.ssh/config <<'EOF'
-Host <gitea-host>
-  Port 222
-  User git
-  IdentityFile ~/.ssh/id_ed25519_gitea
-  IdentitiesOnly yes
-EOF
-chmod 600 ~/.ssh/config
-```
-
-Then verify once:
-
-```sh
-ssh -T ssh://git@<gitea-host>:222
-```
+A private remote can still be used by overriding `PB_REPO_URL` (see §2) with
+whatever auth that remote needs (token HTTPS, SSH key). The deploy scripts
+never create keys or touch ssh config.
 
 ## 2. One-time setup inside the LXC
 
@@ -111,7 +88,7 @@ is idempotent: its own clone-or-pull step then takes over):
 
 ```sh
 su - pb
-git clone "ssh://git@<gitea-host>:222/<user>/<repo>.git" ~/portfolio_balancer
+git clone https://github.com/MysteriousJose/portfolio_balancer.git ~/portfolio_balancer
 ```
 
 Copy the config into the container **before** bootstrapping — the bootstrap
@@ -134,8 +111,9 @@ Now run the bootstrap script:
 
 It is idempotent: it installs [uv](https://docs.astral.sh/uv/) via the official
 installer only if missing, pulls the existing checkout (`git pull --ff-only`;
-would clone from `PB_REPO_URL` if the directory were absent), runs `uv sync`,
-seeds the alert-state file with `pb alert state-create` (idempotent — an
+would clone from `PB_REPO_URL` — default: the public GitHub mirror — if the
+directory were absent), runs `uv sync`, seeds the alert-state file with
+`pb alert state-create` (idempotent — an
 existing file is left untouched, so re-running is safe), and finishes with a
 smoke run of `pb alert --dry-run` — that last step needs
 the copied `portfolio.yaml` **and** outbound internet (a from-zero box has no
@@ -145,8 +123,8 @@ Notes:
 
 - The repo location defaults to `$HOME/portfolio_balancer`; override with the
   script's positional argument or `PB_REPO_DIR`.
-- `PB_REPO_URL` is required only when the repo directory is absent; the URL
-  form is the SSH deploy-key form above.
+- `PB_REPO_URL` defaults to the public GitHub mirror; override it only when
+  cloning from a private remote.
 - `uv.lock` is gitignored in this repo, so a fresh clone has no lockfile and
   `uv sync` resolves dependency versions fresh — a rebuild from zero can get
   slightly different versions than the previous box.
@@ -229,8 +207,8 @@ successful run is 3 or more days old — or when no successful run is recorded
 at all. It catches the failure modes that leave the history quiet: repeated
 price-fetch failures, corrupt alert state, a missing `ntfy_topic`, failed
 deliveries — and failed `git pull`s too, because the watchdog line chains
-with `;` on purpose: a broken pull (deploy key, network) must not skip the
-watchdog, which reads the local history file and needs no fresh code. The
+with `;` on purpose: a broken pull (network, remote unavailable) must not
+skip the watchdog, which reads the local history file and needs no fresh code. The
 watchdog never appends to the history file itself: a self-recorded `ok`
 entry would reset the last-successful-run clock and silence the watchdog
 forever.
@@ -377,8 +355,8 @@ The wrapper chains `git pull --ff-only && uv run pb alert`: if the pull fails,
 `pb alert` does not run that night and the failure is invisible in cron's
 output (no MAILTO). Typical cause: local divergence on the box — a local
 commit or a locally-modified tracked file — which makes a fast-forward
-impossible. The pull failing also usually means the deploy key
-or network broke. The failed pull leaves no history entry, so it surfaces as
+impossible. The pull failing also usually means the network or the remote
+broke. The failed pull leaves no history entry, so it surfaces as
 a history gap — and once the gap reaches 3 days the watchdog line (§4) pings
 ntfy, because it chains with `;` and still runs against the last-good
 checkout. Fix by hand: `cd <repo-dir> && git pull --ff-only` (resolve
@@ -406,8 +384,9 @@ pct destroy <CTID> --purge
 ```
 
 **State location (read this before destroying anything).** The repo checkout
-itself is fully reconstructible (code from Gitea; `portfolio.yaml` is backed up
-on your workstation or the LXC and must be copied out first). But pb's local
+itself is fully reconstructible (code from the public GitHub mirror;
+`portfolio.yaml` is backed up on your workstation or the LXC and must be
+copied out first). But pb's local
 state lives in the **service user's home cache**, not the repo:
 
 - `~/.cache/portfolio_balancer/alert_state.json` — alert-state records

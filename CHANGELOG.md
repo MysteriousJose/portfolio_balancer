@@ -40,6 +40,13 @@ summary.
   when the alert-state file simply doesn't exist yet (no alert has fired on
   this machine); it shows an info note pointing at `pb alert state-create`.
   Genuine corruption still shows the error banner (issue #42).
+- The homelab deployment no longer requires a Gitea deploy key: the LXC
+  clones and pulls from the public GitHub mirror over anonymous HTTPS, and
+  `deploy/bootstrap.sh` now defaults `PB_REPO_URL` to that mirror (override
+  only for a private remote); deployment docs updated accordingly
+  (issue #35).
+- `docs/web-ui.md` gains a troubleshooting section for "another device on the
+  LAN cannot reach the server" (issue #43).
 
 ## 0.2.0 — homelab deployment + watchdog
 

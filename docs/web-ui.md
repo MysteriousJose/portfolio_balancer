@@ -39,6 +39,27 @@ ssh -L 8377:127.0.0.1:8377 <user>@<lxc-host>
 and browse `http://127.0.0.1:8377` on the laptop. The tunnel keeps the
 localhost-only binding intact.
 
+## Troubleshooting: another device on the LAN cannot reach it
+
+`pb serve` binds `127.0.0.1` by default, so only the server machine itself can
+reach it. If another device on the LAN gets no response:
+
+1. **Rebind to the network.** Start the server with `--host 0.0.0.0` (or the
+   server's LAN IP) instead of the `127.0.0.1` default:
+   `uv run pb serve --host 0.0.0.0`.
+2. **Use the right URL.** From the other device, browse
+   `http://<server LAN IP>:<port>` — port 8377 unless you passed `--port`.
+3. **Check the firewall and subnet.** On the server, `nft list ruleset` or
+   `iptables -L` should show no rule blocking the port; both devices must be
+   on the same LAN/subnet.
+4. **Quick server-side check.** On the server itself:
+   `curl http://<server LAN IP>:<port>/` — if that works but the other device
+   still cannot connect, the problem is between the devices (firewall, subnet,
+   VLAN).
+5. **Remember the exposure.** There is no authentication: binding beyond
+   localhost exposes the UI to anyone who can reach the port, at your own risk
+   (see Security model above).
+
 ## Page tour
 
 | Page | What it shows |
