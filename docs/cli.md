@@ -368,12 +368,11 @@ pb watchdog --dry-run # print exactly what would happen and why; send nothing
 ## `pb serve`
 
 Serves a read-only local web view of the portfolio (dashboard, plan, paycheck,
-alerts, history) over the same engine as the CLI. See
-[docs/web-ui.md](web-ui.md) for the full page tour and security model.
+alerts, history) over the same engine as the CLI. See [docs/web-ui.md](web-ui.md) for the full page tour and security model.
 
 ```sh
 uv run pb serve                    # 127.0.0.1:8377
-uv run pb serve --host 0.0.0.0 --port 9000
+
 ```
 
 | Option | Default | Description |
@@ -427,3 +426,4 @@ header; no SDK, stdlib only). Failures are loud:
 
 Notification failures use exit code `2`, distinguishing them from data/config
 errors (exit `1`) and from drift breaches (exit `3`).
+uv run pb serve --host 0.0.0.0 --port 9000
