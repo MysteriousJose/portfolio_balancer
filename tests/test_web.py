@@ -505,3 +505,196 @@ def test_alerts_shows_priority_if_sent(client):
     response = client.get("/alerts")
     assert response.status_code == 200
     assert f"Priority if sent: {expected}" in response.text
+
+
+# Issue #36: the two error paths _load_page can hit that no existing test
+# covered — PriceUnavailableError as a 500 page, CacheError as a non-fatal
+# stderr warning.
+
+
+def test_dashboard_price_unavailable_renders_500_error_page(
+    config_path, state_paths
+):
+    # Every fetch fails and the cache is empty: neither ticker resolves, so
+    # state.resolve_prices raises PriceUnavailableError and the dashboard
+    # must render error.html at 500 with its exact message.
+    client = _make_client(config_path, state_paths, fetch_prices=_fetch_failed)
+    response = client.get("/")
+    assert response.status_code == 500
+    expected = (
+        "No price available for: VTI, VXUS — "
+        "price fetch failed and no cached price exists. "
+        "Check the ticker symbol(s) or try again when the data source is "
+        "reachable."
+    )
+    assert expected in response.text
+
+
+def test_dashboard_cache_write_failure_warns_and_renders(
+    config_path, state_paths, tmp_path, capsys
+):
+    # Point the cache path at a DIRECTORY so update_cache's write_text
+    # raises OSError -> CacheError. The route must warn on stderr with the
+    # exact state.py message and still render the dashboard (200): the
+    # fresh fetch succeeded, so the page does not need the cache file.
+    cache_dir = tmp_path / "cache-is-a-directory"
+    cache_dir.mkdir()
+    state_paths["cache_path"] = cache_dir
+    client = _make_client(config_path, state_paths)
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "VTI" in response.text  # the real dashboard, not an error page
+    captured = capsys.readouterr()
+    # The full message ends with the platform-specific OSError detail, so
+    # assert the deterministic prefix state.py produces.
+    assert (
+        f"warning: Cannot write price cache {cache_dir}"
+        in captured.err
+    )
+
+
+# Issue #37: closing the remaining web-coverage gaps — the healthy
+# alert-state path, the history edge fields, and the serve CLI defaults.
+
+
+def test_alerts_healthy_state_shows_suppression_reason(client, state_paths):
+    # A VALID alert-state file (the record shape load_alert_state expects:
+    # {ticker: {drift_points, alerted_at}}). VTI was alerted at the very
+    # drift it has now (20.0 pts) one day ago, so should_alert suppresses
+    # it: drift growth 0.0 < 1.0 pt and well inside the 14-day window.
+    import json
+    from datetime import timedelta
+
+    alerted_at = (NOW - timedelta(days=1)).isoformat()
+    state_paths["alert_state_path"].write_text(
+        json.dumps({"VTI": {"drift_points": 20.0, "alerted_at": alerted_at}}),
+        encoding="utf-8",
+    )
+    response = client.get("/alerts")
+    assert response.status_code == 200
+    body = response.text
+    # The error banner must stay away for a valid state file.
+    assert "Could not load alert state" not in body
+    # cli._dry_run_reason's suppression line; Jinja escapes '<' as &lt;.
+    assert "suppress (last alert 1 days ago, drift change 0.00 pts" in body
+    assert "&lt; 1.0)" in body
+    # The record's timestamp renders in the Last alerted column.
+    assert alerted_at in body
+    # VXUS has no record: it still fires as never-alerted.
+    assert "ALERT (never alerted)" in body
+
+
+def test_history_renders_error_column_and_missing_timestamp_fallback(
+    client, state_paths
+):
+    # Issue #37: rows surface an entry's 'error' detail, and an entry with
+    # no 'timestamp' key falls back to '?' (routes.py: entry.get("timestamp",
+    # "?") and the same fallback inside cli._format_history_entry).
+    import json
+
+    append_history(
+        {
+            "weights_percent": {"VTI": 50.0, "VXUS": 50.0},
+            "drift_points": {"VTI": -20.0, "VXUS": 20.0},
+            "cash_percent": 0.0,
+            "breach": True,
+            "error": "boom",
+        },
+        state_paths["history_path"],
+    )
+    # append_history always stamps a timestamp, so the '?' case has to be
+    # added directly to the file: an entry with no 'timestamp' key at all.
+    entries = json.loads(state_paths["history_path"].read_text())
+    entries.append(
+        {
+            "weights_percent": {"VTI": 50.0, "VXUS": 50.0},
+            "drift_points": {"VTI": -20.0, "VXUS": 20.0},
+            "cash_percent": 0.0,
+            "breach": False,
+        }
+    )
+    state_paths["history_path"].write_text(json.dumps(entries), encoding="utf-8")
+
+    response = client.get("/history")
+    assert response.status_code == 200
+    body = response.text
+    # The error column renders the entry's error detail.
+    assert "boom" in body
+    # The missing-timestamp entry's row shows the '?' fallback.
+    assert "<td>?</td>" in body
+    # Its formatted line also starts with the fallback timestamp.
+    assert "?  VTI 50.0% (-20.0)" in body
+
+
+def test_serve_defaults_to_localhost_8377(tmp_path, monkeypatch):
+    # Issue #37: pin the serve subcommand's argparse defaults — host
+    # 127.0.0.1, port 8377 — without binding or starting a server: the
+    # trial bind and uvicorn.run are both stubbed, so nothing listens.
+    import uvicorn
+
+    from portfolio_balancer.web import app as web_app
+
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(yaml.safe_dump(CONFIG_RAW), encoding="utf-8")
+
+    bound_addresses = []
+
+    class _TrialSocket:
+        """Records the trial bind's address; never binds for real."""
+
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc_info):
+            return False
+
+        def bind(self, address):
+            bound_addresses.append(address)
+
+    monkeypatch.setattr(socket, "socket", _TrialSocket)
+
+    uvicorn_calls = []
+    create_app_calls = []
+    sentinel_app = object()
+
+    def _fake_run(app, host, port, log_level):
+        uvicorn_calls.append((app, host, port, log_level))
+
+    def _fake_create_app(config_path_arg, **kwargs):
+        create_app_calls.append(config_path_arg)
+        return sentinel_app
+
+    monkeypatch.setattr(uvicorn, "run", _fake_run)
+    monkeypatch.setattr(web_app, "create_app", _fake_create_app)
+
+    exit_code = cli.main(["serve", "--config", str(config_path)])
+
+    assert exit_code == 0
+    # argparse defaults per v3WEB_CONTRACT.md: --host 127.0.0.1, --port 8377.
+    assert bound_addresses == [("127.0.0.1", 8377)]
+    assert create_app_calls == [config_path]
+    # uvicorn.run receives the built app plus the defaulted host/port.
+    assert uvicorn_calls == [(sentinel_app, "127.0.0.1", 8377, "info")]
+
+
+def test_serve_help_pins_defaults_and_no_auth_warning(monkeypatch, capsys):
+    # Issue #37: the serve help must state the defaults (127.0.0.1 / 8377)
+    # and the no-auth / localhost-only security model.
+    # argparse wraps help at the terminal width; COLUMNS keeps the pinned
+    # phrases on single lines so substring assertions are reliable.
+    monkeypatch.setenv("COLUMNS", "400")
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["serve", "--help"])
+    assert excinfo.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "default: 127.0.0.1" in help_text
+    assert "default: 8377" in help_text
+    # The no-auth warning: subcommand description ...
+    assert "NO authentication" in help_text
+    assert "localhost only is the security model" in help_text
+    # ... and the --host option's own help text.
+    assert "no authentication" in help_text
+    assert "localhost-only binding is the security model" in help_text
