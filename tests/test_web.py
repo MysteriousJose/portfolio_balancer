@@ -96,6 +96,50 @@ def test_dashboard_renders_expected_totals(client):
     assert "STALE" not in body
 
 
+def test_cash_is_excluded_from_dashboard_weights_and_totals(tmp_path, state_paths):
+    # Issues #45/#46: parked cash must not dilute the displayed weights or
+    # inflate the total, and an on-target portfolio plus cash must not
+    # produce a micro-buy recommendation on the Plan page. (Before the fix,
+    # $750 cash over $1,000 invested made the dashboard show a $1,750.00
+    # total, 40.0%/17.1% weights, a breach, and a tiny VTI rebalance buy.)
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "percent_of_income": 25,
+                    "income": 400,
+                    # $700 / $300 invested: exactly 70/30, zero drift.
+                    "positions": {"VTI": 7, "VXUS": 6},
+                    "cash": 750,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _make_client(config_path, state_paths)
+
+    body = client.get("/").text
+    # Invested total excludes cash; cash shows as its own dollar figure.
+    assert "1,000.00" in body
+    assert "750.00" in body
+    # Weights over invested value only: 70.0% / 30.0%, zero drift, no breach.
+    assert "70.0" in body
+    assert "30.0" in body
+    assert "+0.0" in body
+    assert "BREACH" not in body
+
+    plan_body = client.get("/plan").text
+    # The $100 paycheck (25% of $400) splits pro-rata 70/30 — no rebalance
+    # buys, so no "goes to" guidance line at all.
+    assert "goes to" not in plan_body
+    assert "Remaining $100.00: invest pro-rata" in plan_body
+    assert "VTI $70.00" in plan_body
+    assert "VXUS $30.00" in plan_body
+
+
 def test_request_refreshes_price_cache(client, state_paths):
     # The contract's one permitted write: a page request refreshes the price
     # cache with fresh quotes, stamped with the injected clock.

@@ -110,7 +110,6 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             data.config.targets,
             data.config.positions,
             data.prices_map,
-            data.config.cash,
         )
         context = _base_context(seams, data, active="plan")
         context.update(_plan_context(data, amount, description, plan))
@@ -172,7 +171,6 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             data.config.targets,
             data.config.positions,
             data.prices_map,
-            data.config.cash,
         )
         context = _base_context(seams, data, active="paycheck")
         context.update(

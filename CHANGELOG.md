@@ -48,6 +48,23 @@ summary.
 - `docs/web-ui.md` gains a troubleshooting section for "another device on the
   LAN cannot reach the server" (issue #43).
 
+### Fixed
+
+- Cash is now excluded from the portfolio total, weights, and drift math
+  (issue #45). Putting money in the `cash:` line no longer inflates the
+  dashboard total or dilutes effective weights away from the target split.
+  `pb check`/`pb plan` report cash as a dollar figure —
+  `Cash: $1,000.00 (excluded from weights)` — and only when cash is
+  non-zero; the dashboard's first card is now **Invested**, with cash shown
+  as its own figure. History entries record `cash` (dollars) instead of
+  `cash_percent`; older entries with `cash_percent` still render.
+- The contribution plan no longer recommends micro-buys when holdings are
+  already at the target split (issue #46). The plan's split path no longer
+  receives cash at all, so parked cash can no longer dilute weights and turn
+  an on-target portfolio into an underweight that prints a dust
+  `$0.05 of VTI`-style buy; an at-target portfolio with cash now gets pure
+  pro-rata guidance and no breach.
+
 ## 0.2.0 — homelab deployment + watchdog
 
 ### Added

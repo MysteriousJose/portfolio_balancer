@@ -119,8 +119,10 @@ Field rules (enforced by the validator in `config.py`):
   - Omitting all three is an error.
 - **`positions`** — optional mapping of ticker → share count (non-negative). Every ticker
   must appear in `targets`. `holdings` works as an alias; setting both is an error.
-- **`cash`** — optional non-negative dollar balance; counted in the portfolio total but
-  not in any target. Default `0`.
+- **`cash`** — optional non-negative dollar balance parked outside the
+  targets. It is **excluded from the portfolio total, weights, and drift**
+  (issue #45) — reported as its own dollar figure, never counted toward the
+  target split. Default `0`.
 - **`ntfy_topic`** — optional non-empty, URL-safe string (letters, digits, `-`,
   `.`, `_`, `~`) for push notifications; anything else is a config error.
 
@@ -159,11 +161,12 @@ Prices:
 Drift:
   VTI 68.2% (target 70%, drift 1.8 pts — OK)
   VXUS 31.5% (target 30%, drift 1.5 pts — OK)
-  Cash: 0.0% of portfolio
 ```
 
 An asset is flagged `ALERT` when its absolute drift is at least
-`drift_threshold_points`.
+`drift_threshold_points`. A `Cash: $... (excluded from weights)` line is
+printed below the drift table only when the config has a non-zero `cash:` —
+parked cash never enters weights or drift (issue #45).
 
 ### `pb plan`
 
@@ -181,12 +184,13 @@ Prices:
 Drift:
   VTI 68.2% (target 70%, drift 1.8 pts — OK)
   VXUS 31.5% (target 30%, drift 1.5 pts — OK)
-  Cash: 0.0% of portfolio
 $743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
 Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
 ```
 
-Without drift, the re-balance line is skipped and the whole contribution goes pro-rata.
+Without drift, the re-balance line is skipped and the whole contribution goes pro-rata —
+an on-target portfolio never gets a micro-buy recommendation, even when the
+`cash:` line is non-zero (issue #46; cash never enters the split math).
 When the contribution can't fully cover the re-balance, all of it goes to the underweights
 and the residual drift after the contribution is shown:
 
@@ -259,8 +263,8 @@ No price at all, an unknown ticker, or a bad config is an error on stderr
 Prints the most recent check runs from the local history file
 (`~/.cache/portfolio_balancer/history.json`), newest first. Offline — no config
 needed, no prices fetched. Each line shows the UTC timestamp, per-asset weights
-with signed drift, the cash share, and a `BREACH` marker for runs that breached
-the threshold.
+with signed drift, the cash amount (dollars, new entries only), and a
+`BREACH` marker for runs that breached the threshold.
 
 ```sh
 pb history           # 10 most recent entries

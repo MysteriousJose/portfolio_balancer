@@ -14,6 +14,10 @@ Strategy is buy-underweights-only, never sell (settled decision):
 If the contribution cannot cover X, all of it goes to the underweights
 (pro-rata to their dollar shortfalls) and the residual drift after the
 contribution is reported.
+
+Cash never participates (issue #45): weights and drift are computed over
+invested value alone, so parked cash cannot dilute the split or spawn
+micro-buy recommendations when the holdings are already on target (#46).
 """
 
 from __future__ import annotations
@@ -25,8 +29,8 @@ from dataclasses import dataclass
 from .drift import AssetDrift, compute_drift, compute_drift_from_values
 
 # Below this total target share of the underweights, exact restoration is
-# impossible by buying alone (e.g. an all-cash portfolio where every asset
-# is an underweight); the shortfall path is used instead.
+# impossible by buying alone (e.g. an empty-positions portfolio where every
+# asset is an underweight); the shortfall path is used instead.
 _ALL_UNDERWEIGHT_EPSILON = 1e-9
 
 # A post-contribution portfolio within this many drift points of the
@@ -72,16 +76,20 @@ def make_plan(
     targets: Mapping[str, float],
     positions: Mapping[str, float],
     prices: Mapping[str, float],
-    cash: float = 0.0,
 ) -> RebalancePlan:
     """Plan how to deploy *contribution* dollars against *targets*.
 
     *positions* maps ticker -> shares; missing prices for position
-    tickers raise ValueError (via compute_drift).
+    tickers raise ValueError (via compute_drift). Cash is deliberately not
+    an input: the split is computed over invested value alone (issue #45).
     """
-    current = compute_drift(targets, positions, prices, cash)
+    current = compute_drift(targets, positions, prices)
     if contribution <= 0:
-        return RebalancePlan(0.0, (), (), False, current.assets)
+        restored = all(
+            asset.absolute_drift_points < RESTORED_EPSILON_POINTS
+            for asset in current.assets
+        )
+        return RebalancePlan(0.0, (), (), restored, current.assets)
 
     underweights = [a for a in current.assets if a.drift_points < 0]
     if not underweights:
@@ -119,7 +127,7 @@ def make_plan(
         }
         buys = _pro_rata(required, exact_buys)
         new_values = _post_buy_values(targets, values, buys)
-        residual = compute_drift_from_values(targets, new_values, cash)
+        residual = compute_drift_from_values(targets, new_values)
         return RebalancePlan(
             contribution,
             buys,
@@ -133,16 +141,21 @@ def make_plan(
 
     # Shortfall: all of the contribution goes to the underweights. When the
     # portfolio is completely empty every shortfall is $0, so split by target
-    # weights instead (consistent with the all-cash case, where shortfalls
-    # are proportional to targets anyway).
+    # weights instead. Like the exact-restore path, the restored flag reports
+    # the measured outcome (an empty portfolio deployed pro-rata lands exactly
+    # on target), never an assumption.
     buys = _pro_rata(contribution, shortfalls if total > 0 else targets)
     new_values = _post_buy_values(targets, values, buys)
+    residual = compute_drift_from_values(targets, new_values)
     return RebalancePlan(
         contribution,
         buys,
         (),
-        False,
-        compute_drift_from_values(targets, new_values, cash).assets,
+        all(
+            asset.absolute_drift_points < RESTORED_EPSILON_POINTS
+            for asset in residual.assets
+        ),
+        residual.assets,
     )
 
 

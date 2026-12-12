@@ -456,9 +456,7 @@ def _run_plan(
 
     try:
         report = compute_drift(config.targets, config.positions, prices, config.cash)
-        plan = make_plan(
-            amount, config.targets, config.positions, prices, config.cash
-        )
+        plan = make_plan(amount, config.targets, config.positions, prices)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -576,7 +574,7 @@ def _append_history_entry(
             asset.ticker: asset.weight_percent for asset in report.assets
         },
         "drift_points": {asset.ticker: asset.drift_points for asset in report.assets},
-        "cash_percent": report.cash_percent,
+        "cash": report.cash,
         "breach": breach,
     }
     try:
@@ -605,14 +603,22 @@ def _cmd_history(last: int) -> int:
 
 def _format_history_entry(entry: dict) -> str:
     """One compact history line: timestamp, per-asset weight and signed
-    drift, cash share, and a BREACH marker when the run breached."""
+    drift, cash balance, and a BREACH marker when the run breached.
+
+    New entries record the cash balance in dollars (``cash``); older entries
+    recorded a share of the invested+cash total (``cash_percent``) and keep
+    rendering through the fallback.
+    """
     parts = [str(entry.get("timestamp", "?"))]
     weights = entry.get("weights_percent") or {}
     drifts = entry.get("drift_points") or {}
     for ticker, weight in weights.items():
         drift = drifts.get(ticker, 0.0)
         parts.append(f"{ticker} {weight:.1f}% ({drift:+.1f})")
-    parts.append(f"cash {entry.get('cash_percent', 0.0):.1f}%")
+    if "cash" in entry:
+        parts.append(f"cash ${entry['cash']:,.2f}")
+    else:
+        parts.append(f"cash {entry.get('cash_percent', 0.0):.1f}%")
     line = "  ".join(parts)
     if entry.get("breach"):
         line += "  BREACH"
@@ -905,7 +911,7 @@ def _append_alert_history(
             asset.ticker: asset.weight_percent for asset in report.assets
         }
         entry["drift_points"] = {asset.ticker: asset.drift_points for asset in report.assets}
-        entry["cash_percent"] = report.cash_percent
+        entry["cash"] = report.cash
     if error is not None:
         entry["error"] = error
     try:
@@ -951,9 +957,7 @@ def _format_alert_body(
             percent_of_income=config.contribution.percent_of_income,
             default_income=config.contribution.income,
         )
-        plan = make_plan(
-            amount, config.targets, config.positions, prices, config.cash
-        )
+        plan = make_plan(amount, config.targets, config.positions, prices)
     except ValueError:
         return "\n".join(lines)
     lines.append(
@@ -1046,7 +1050,11 @@ def _format_drift(report: DriftReport, threshold_points: float) -> str:
             f"(target {asset.target_percent:g}%, "
             f"drift {asset.absolute_drift_points:.1f} pts \u2014 {status})"
         )
-    lines.append(f"  Cash: {report.cash_percent:.1f}% of portfolio")
+    # Cash is excluded from weights and drift (issue #45); show the parked
+    # balance in dollars, and only when there is one — a zero cash line is
+    # not portfolio news.
+    if report.cash > 0:
+        lines.append(f"  Cash: ${report.cash:,.2f} (excluded from weights)")
     return "\n".join(lines)
 
 

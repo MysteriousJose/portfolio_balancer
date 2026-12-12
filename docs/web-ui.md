@@ -64,7 +64,7 @@ reach it. If another device on the LAN gets no response:
 
 | Page | What it shows |
 |---|---|
-| **Dashboard** (`/`) | Total portfolio value, per-asset effective weight vs. target, signed drift points, and a breach marker when absolute drift is ≥ `drift_threshold_points`. A STALE badge appears when any price came from the cache instead of a live fetch. |
+| **Dashboard** (`/`) | Invested value (parked cash excluded — shown as its own figure), per-asset effective weight vs. target, signed drift points, and a breach marker when absolute drift is ≥ `drift_threshold_points`. A STALE badge appears when any price came from the cache instead of a live fetch. |
 | **Plan** (`/plan`) | The same two-line contribution guidance `pb plan` prints: dollars into each underweight to restore targets, plus the pro-rata split of the remainder. |
 | **Paycheck** (`/paycheck`) | Enter a paycheck amount to recompute the plan against that income (the same math as `pb plan --income X`). The result is shown in the page only — nothing is persisted. |
 | **Alerts** (`/alerts`) | One row per asset: current drift, the alert-state record (when it last alerted), and the live `should_alert` verdict with its reason — the dry-run story, the same one `pb alert --dry-run` tells. |

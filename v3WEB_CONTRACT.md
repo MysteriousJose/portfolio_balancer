@@ -85,7 +85,7 @@ oldest stale entry's `as_of`, else `None`), `now_dt` (the `now()` datetime),
   fixed_amount=config.contribution.amount,
   percent_of_income=config.contribution.percent_of_income,
   default_income=config.contribution.income)` (`ValueError` → `error.html` 500).
-  `plan = make_plan(amount, config.targets, config.positions, prices_map, config.cash)`.
+  `plan = make_plan(amount, config.targets, config.positions, prices_map)`.
   Extra context: `amount`, `description`, `plan`,
   `guidance_lines` = `cli._format_guidance(plan, prices_map, config.targets).splitlines()`,
   `split_label = "/".join(f"{w:g}" for w in config.targets.values())`.
