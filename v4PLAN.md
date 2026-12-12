@@ -128,6 +128,7 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
 | Windows/macOS builds | Someone non-Linux asks | pywebview supports both; the recipe work is the cost, the app code is already portable. Revisit only on a real request |
 | Bundled Chromium (Electron-style) | System WebKit2GTK proves broken across target distros | Rebuild the shell around a bundled browser; keep `web/` as the single UI source so the swap is contained |
 | Native Qt front-end | pywebview's webview is a permanent second-class citizen | Full rewrite of the shell only — never of the math |
+| Serialize price-cache writes (issue #41) | Lost updates become observable (stale/redundant fetches under load), or a second writer process appears (two `pb serve` instances, cron overlap) | A module-level `threading.Lock` around the `update_cache` call in `routes.py` — ~15 min, behavior-neutral, no contract change. Cross-process races would need `fcntl` file locks; only if a second writer ever shows up. The race is self-healing today (mangled cache → refetch), hence backlog not milestone |
 
 ---
 
