@@ -42,7 +42,8 @@ summary.
   editor — shares added to the ticker's position line, dollars deducted from
   `cash:` — then re-renders the plan from the new position. Comments and
   layout in `portfolio.yaml` survive; a purchase that would drive cash
-  negative is rejected with the editor's message and writes nothing.
+  negative is rejected with the editor's message and writes nothing. Both
+  writes are atomic with a rolling `portfolio.yaml.bak` — see *Changed* below.
 - The invariant the whole UI is built on: refreshing the local price cache
   with fresh quotes is the only write a *read* request performs — the history
   file and the alert-state file are never written. `portfolio.yaml` is written

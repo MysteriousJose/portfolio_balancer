@@ -199,6 +199,11 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
   `Cash: $1,000.00 → $3,000.00` prints; with no `cash:` line, cash is left alone.
 - Any other answer, EOF, or Ctrl-C (including non-interactive runs like cron or
   piped stdin) skips the update silently.
+- Both writes go through `record.py`'s atomic writer: temp file in the same
+  directory, fsync, `os.replace`, with a rolling `portfolio.yaml.bak` of the
+  previous contents. The income edit and the cash edit are two separate atomic
+  writes, not one transaction — a crash between them leaves income updated and cash
+  not, which the warnings above report. See [`pb buy`](#pb-buy) for the details.
 - A failed save prints `warning: could not update income in ...` on stderr and
   never changes the exit code — the plan itself already printed. A failed cash
   edit warns the same way (`warning: could not update cash in ...`) and never
@@ -278,6 +283,16 @@ Cash: $1,000.00 → $750.00
 - The edited file is re-validated before it is written. Structures the editor
   cannot handle safely (e.g. inline `positions: {VTI: 6}`) are an explicit error,
   never a silent rewrite.
+- **The write is atomic and leaves a backup.** `record.py` is the only code path
+  that rewrites `portfolio.yaml`, so it writes the new contents to a temp file in
+  the same directory, fsyncs, and `os.replace`s it over the target — a crash mid-write
+  leaves either the old file or the new one, never a truncated config. Before that,
+  the previous contents are copied to `portfolio.yaml.bak` (one rolling generation,
+  permissions matched to the source). Restore with
+  `cp portfolio.yaml.bak portfolio.yaml`. `*.bak` is gitignored.
+
+  Validation runs before any of this, so a rejected edit — cash too low, or a file
+  shape the editor refuses — writes neither the config nor the backup.
 
 ### Exit codes
 

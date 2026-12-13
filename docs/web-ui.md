@@ -130,6 +130,15 @@ Two steps, because the second one edits your config:
 These are the only routes that write `portfolio.yaml`, and they are
 unauthenticated like every other route — see the security model above.
 
+Each write is **atomic and leaves a rolling backup** (details in
+[`pb buy`](cli.md#pb-buy)): the new contents are fsynced into a temp file in the
+same directory and `os.replace`d over the config, with the previous contents copied
+to `portfolio.yaml.bak` first. Validation runs before any writing, so a refused
+purchase or an unsaveable paycheck never touches the config or the backup. That is
+also the answer to "what if the nightly `pb alert` is reading the file while a
+browser writes it": `os.replace` is atomic, so the reader sees the old file or the
+new one, never a half-written one.
+
 ## What it does NOT do
 
 - **No writes** to the history file or the alert-state file. A read request's
