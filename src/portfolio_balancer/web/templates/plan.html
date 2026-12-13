@@ -8,4 +8,51 @@
 
 <h2>Guidance</h2>
 <pre class="guidance">{% for line in guidance_lines %}{{ line }}{{ "\n" if not loop.last else "" }}{% endfor %}</pre>
+
+<h2>Buy from cash</h2>
+<p class="note">Preview a purchase, then confirm to write it into the config: shares are added to the ticker's position line and the dollars are deducted from <code>cash:</code>.</p>
+
+<form class="paycheck-form buy-form" method="post" action="/plan/buy" hx-post="/plan/buy" hx-target="#buy-result" hx-select="#buy-result">
+  <label for="buy-ticker">Ticker</label>
+  <select id="buy-ticker" name="ticker">
+    {% for ticker in config.targets %}
+    <option value="{{ ticker }}">{{ ticker }}</option>
+    {% endfor %}
+  </select>
+  <label for="buy-amount" class="inline">Amount ($)</label>
+  <input id="buy-amount" name="amount" type="number" step="any" min="0" required>
+  <button type="submit">Preview buy</button>
+</form>
+
+<div id="buy-result" aria-live="polite">
+  {% if buy_error %}
+  <p class="form-error" role="alert">{{ buy_error }}</p>
+  {% endif %}
+  {% if buy_recorded %}
+  <p class="banner-ok">{{ buy_recorded }}</p>
+  {% endif %}
+  {% if buy_preview %}
+  <div class="buy-preview">
+    <p>
+      Buy <strong>{{ buy_preview.amount_label }}</strong> of
+      <strong>{{ buy_preview.ticker }}</strong> at
+      {{ buy_preview.price_label }}/share
+      &rarr; <strong>{{ buy_preview.shares_label }}</strong> shares.
+    </p>
+    {% if buy_preview.has_cash_line %}
+    <p class="note">Cash: {{ buy_preview.cash_before_label }} &rarr; {{ buy_preview.cash_after_label }}</p>
+    {% else %}
+    <p class="note">The config has no <code>cash:</code> line, so cash is left alone.</p>
+    {% endif %}
+    {% if buy_preview.insufficient_cash %}
+    <p class="banner-warn">This costs more than the {{ buy_preview.cash_before_label }} of cash on file — confirming would be rejected.</p>
+    {% endif %}
+    <form class="buy-form" method="post" action="/plan/buy/confirm" hx-post="/plan/buy/confirm" hx-target="#buy-result" hx-select="#buy-result">
+      <input type="hidden" name="ticker" value="{{ buy_preview.ticker }}">
+      <input type="hidden" name="amount" value="{{ "%.10f"|format(buy_preview.amount) }}">
+      <button type="submit" class="record">Confirm and record in portfolio.yaml</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
 {% endblock %}

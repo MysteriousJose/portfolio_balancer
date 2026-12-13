@@ -75,6 +75,15 @@
       padding: 0.5rem 0.75rem;
       margin: 0 0 1rem;
     }
+    .banner-ok {
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #22c55e;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      font-weight: 600;
+      margin: 0 0 1rem;
+    }
 
     table {
       width: 100%;
@@ -150,6 +159,27 @@
       color: #ffffff;
       cursor: pointer;
     }
+    /* Destructive-ish actions (config writes) get their own colour. */
+    form.paycheck-form button.record {
+      border-color: #b45309;
+      background: #b45309;
+    }
+    form.paycheck-form select {
+      font: inherit;
+      padding: 0.4rem 0.5rem;
+      border: 1px solid #9ca3af;
+      border-radius: 4px;
+    }
+    form.paycheck-form label.inline { display: inline-block; margin-left: 0.75rem; }
+    form.paycheck-form .note { margin: 0.35rem 0 0; font-size: 0.9rem; }
+    .buy-preview {
+      background: #ffffff;
+      border: 1px solid #d9dee3;
+      border-radius: 4px;
+      padding: 0.75rem 1rem;
+      margin: 0.75rem 0 0;
+    }
+    .buy-preview form { margin: 0.5rem 0 0; }
     .form-error {
       background: #fee2e2;
       color: #991b1b;

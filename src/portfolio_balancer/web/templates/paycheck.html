@@ -7,6 +7,21 @@
   <label for="income">Paycheck income ($)</label>
   <input id="income" name="income" type="number" step="any" min="0" required>
   <button type="submit">Plan this paycheck</button>
+  <p class="note">Plans {{ config.contribution.describe() }} against this income. Nothing is saved.</p>
+</form>
+
+<form class="paycheck-form" method="post" action="/plan/contribution" hx-post="/plan/contribution" hx-target="#paycheck-result" hx-select="#paycheck-result">
+  <label for="amount">Contribution amount ($)</label>
+  <input id="amount" name="amount" type="number" step="any" min="0" required>
+  <button type="submit">Plan this contribution</button>
+  <p class="note">Deploys exactly this dollar amount, ignoring the configured contribution model. Nothing is saved.</p>
+</form>
+
+<form class="paycheck-form" method="post" action="/paycheck/record" hx-post="/paycheck/record" hx-target="#paycheck-result" hx-select="#paycheck-result">
+  <label for="record-income">Record a paycheck ($)</label>
+  <input id="record-income" name="income" type="number" step="any" min="0" required>
+  <button type="submit" class="record">Record paycheck</button>
+  <p class="note"><strong>Writes to portfolio.yaml</strong>: sets <code>income:</code> to this amount and adds it to the <code>cash:</code> line, then plans the result.</p>
 </form>
 
 {% if contribution_note %}
@@ -19,6 +34,12 @@
   <p class="form-error" role="alert">{{ form_error }}</p>
   {% elif result %}
   <h2>Result</h2>
+  {% if recorded %}
+  <p class="banner-ok">Recorded in the config: {% for line in recorded %}{{ line }}{{ "; " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+  {% for warning in record_warnings %}
+  <p class="banner-warn">{{ warning }}</p>
+  {% endfor %}
   <p>Deploying <strong>${{ "{:,.2f}".format(amount) }}</strong> ({{ description }}).</p>
   <p class="note">Target split: {{ split_label }}</p>
   <pre class="guidance">{% for line in guidance_lines %}{{ line }}{{ "\n" if not loop.last else "" }}{% endfor %}</pre>

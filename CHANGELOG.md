@@ -27,9 +27,28 @@ summary.
 - An htmx paycheck form (`POST /plan/paycheck`) that recomputes the plan
   against the entered income and renders the result in the page — nothing is
   persisted, no trading, no notifications.
-- The invariant the whole UI is built on: the only write any request performs
-  is refreshing the local price cache with fresh quotes — `portfolio.yaml`,
-  the history file, and the alert-state file are never written.
+- Two more paycheck forms: **Plan this contribution** (`POST
+  /plan/contribution`) deploys an exact dollar amount you type, bypassing the
+  configured `contribution` / `percent_of_income` model (nothing persisted),
+  and **Record paycheck** (`POST /paycheck/record`) writes the entered amount
+  into `portfolio.yaml` — it rewrites the `income:` line and adds the amount
+  to the `cash:` line (the same two edits `pb paycheck` offers at its
+  prompt) — then plans the result. A config with no `income:` or `cash:` line
+  gets a warning next to the plan rather than a failed request.
+- A **Buy from cash** form on the Plan page: pick a target ticker and a dollar
+  amount, `POST /plan/buy` previews the purchase (shares at the resolved
+  price, cash before → after, and a warning when the amount exceeds the cash
+  on file), and `POST /plan/buy/confirm` records it through `record.py`'s line
+  editor — shares added to the ticker's position line, dollars deducted from
+  `cash:` — then re-renders the plan from the new position. Comments and
+  layout in `portfolio.yaml` survive; a purchase that would drive cash
+  negative is rejected with the editor's message and writes nothing.
+- The invariant the whole UI is built on: refreshing the local price cache
+  with fresh quotes is the only write a *read* request performs — the history
+  file and the alert-state file are never written. `portfolio.yaml` is written
+  only by the two explicit confirm actions above (Record paycheck, Confirm
+  and record); both are unauthenticated, so the localhost-only binding stays
+  the security model.
 
 ### Changed
 
@@ -64,6 +83,18 @@ summary.
   an on-target portfolio into an underweight that prints a dust
   `$0.05 of VTI`-style buy; an at-target portfolio with cash now gets pure
   pro-rata guidance and no breach.
+- A rebalance buy worth less than `0.1` shares is no longer printed as its own
+  guidance line. `rebalance.DUST_SHARE_THRESHOLD` (new) marks it dust and
+  `make_plan` folds its dollars into the pro-rata remainder, so a
+  near-on-target portfolio prints one actionable line —
+  `Remaining $400.00: invest pro-rata (VTI $280.00 (~0.8 sh), VXUS $120.00
+  (~1.5 sh))` — instead of a `$0.08 of this paycheck goes to VXUS (~0.0 sh)`
+  line nobody can place. The two lines still sum to the contribution, and the
+  residual drift is measured from the kept buys only, so `targets_restored`
+  keeps reporting what the plan actually executes. A buy with no usable price
+  is never folded (its share count cannot be measured), and the shortfall path
+  — which has no remainder line and sends everything to underweights — does
+  not fold. The CLI and the web Plan/Paycheck pages share this output.
 
 ## 0.2.0 — homelab deployment + watchdog
 

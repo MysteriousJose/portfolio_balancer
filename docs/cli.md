@@ -86,6 +86,12 @@ decision). Two blocks are printed after the price table and drift report:
 2. **Remainder line** — any surplus, invested pro-rata to target weights to
    maintain the split.
 
+A re-balance buy worth less than `0.1` shares (`rebalance.DUST_SHARE_THRESHOLD`)
+is too small to place as an order, so it never gets a line of its own: its dollars
+are folded into the remainder line instead. A near-on-target portfolio therefore
+prints one actionable pro-rata line rather than a `$0.08 of this paycheck goes to
+VXUS (~0.0 sh)` line. The two lines always sum to the contribution.
+
 ```sh
 pb plan
 pb plan --income 1800        # override the income base for percent_of_income
@@ -125,6 +131,15 @@ Edge cases:
 
 - **No drift / on target**: the re-balance line is skipped; the whole contribution
   goes pro-rata (maintaining the split).
+- **Dust-sized restore buy** (under `0.1` shares): folded into the pro-rata line,
+  so only the remainder line prints:
+
+  ```text
+  Remaining $400.00: invest pro-rata (VTI $280.00 (~0.8 sh), VXUS $120.00 (~1.5 sh)) to maintain the split.
+  ```
+
+  A ticker with no usable price is never folded — its share count cannot be
+  measured — and the shortfall case below does not fold at all.
 - **Contribution too small** (shortfall): all of it goes to the underweights
   (pro-rata to their dollar shortfalls), and the residual drift after the
   contribution is printed instead of the restore claim:
