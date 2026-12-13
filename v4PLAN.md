@@ -211,6 +211,38 @@ in one browser is the actual requirement.
    `path`, and the atomic write + rolling `.bak` means a failed edit cannot damage
    a neighbour's file.
 
+### What it actually costs (measured, not estimated)
+
+This is **not** a feature you add alongside the current code; it changes how every
+request finds its data. The reason is one structural fact:
+
+> `WebSeams` (`web/routes.py`) is a **frozen dataclass built once in `create_app`**
+> and closed over by all ten route handlers. It carries `config_path`,
+> `cache_path`, `alert_state_path`, and `history_path`. Per-account means it can no
+> longer be built once — it has to be resolved **per request**, which touches every
+> handler that reads it.
+
+| Surface | Size | What changes |
+|---|---|---|
+| `web/routes.py` | 10 route handlers, 676 lines | Every handler resolves the account before reading `seams`; `WebSeams` becomes a per-account factory, not an app-level constant |
+| `web/app.py` | 68 lines | `create_app` stops binding one config; the seams wiring moves behind account resolution |
+| `cli.py` | 1,194 lines, 40 `config_path` refs | Every subcommand grows account resolution (or a `--account` flag) |
+| `config.py` / `state.py` / `history.py` / `alerting.py` | 4 module-level `DEFAULT_*_PATH` constants | Paths become per-account arguments instead of module constants |
+| `tests/` | 16 files reference `config_path`/`tmp_path` | Per-account fixtures, plus a new class of test asserting cross-account isolation |
+
+The math modules (`drift.py`, `rebalance.py`, `prices.py`) are untouched — they are
+pure and already take their inputs as arguments. That is the one piece of good news:
+**the isolation work is entirely plumbing, and none of it is the part that is hard
+to get right.** The hard part is that it is *wide*: ~10 handlers and ~50 call sites
+all have to agree, and one that disagrees silently serves the wrong portfolio.
+
+Which is the argument for model (a): under OS-level isolation the config path is
+resolved **once at process start** and `WebSeams` stays exactly as it is. Model (a)
+is not just fewer lines, it is *no change to the seams at all*.
+
+**This is v4 scope.** Nothing above is built, and none of it should be started until
+the open questions below are answered.
+
 ### Open questions (answer before scoping milestones)
 
 - Is the threat model *accidental* (two people sharing a browser tab) or *adversarial*
