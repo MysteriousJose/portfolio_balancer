@@ -1,10 +1,17 @@
 # Web UI (`pb serve`)
 
-A read-only local web view over the same engine the CLI uses: same config
-parser, same price cache, same drift math (`drift.py`), same rebalance planner
+A local web view over the same engine the CLI uses: same config parser, same
+price cache, same drift math (`drift.py`), same rebalance planner
 (`rebalance.py`), same alert-state verdicts (`alerting.py`). No new math —
 every number on a page is produced by the functions `pb check`, `pb plan`, and
 `pb alert` call.
+
+Reading is the default and most of the UI is read-only, but two explicit
+confirm actions **do** write `portfolio.yaml` (**Record paycheck** and
+**Buy from cash → Confirm and record**); see
+[Contribution and record forms](#contribution-and-record-forms-paycheck) and
+[Buy from cash](#buy-from-cash-plan). Refreshing the local price cache with
+fresh quotes is the only write a plain page load performs.
 
 ## Starting it
 

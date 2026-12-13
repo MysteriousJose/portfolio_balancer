@@ -382,8 +382,10 @@ pb watchdog --dry-run # print exactly what would happen and why; send nothing
 
 ## `pb serve`
 
-Serves a read-only local web view of the portfolio (dashboard, plan, paycheck,
-alerts, history) over the same engine as the CLI. See [docs/web-ui.md](web-ui.md) for the full page tour and security model.
+Serves a local web view of the portfolio (dashboard, plan, paycheck, alerts,
+history) over the same engine as the CLI. Most of it is read-only, but two
+explicit confirm actions write `portfolio.yaml`. See
+[docs/web-ui.md](web-ui.md) for the full page tour and security model.
 
 ```sh
 uv run pb serve                    # 127.0.0.1:8377

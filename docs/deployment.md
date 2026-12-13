@@ -20,7 +20,7 @@ unit under `deploy/`:
   pb's exit code).
 - `deploy/crontab.example` — the crontab fragment for the 22:00 UTC nightly run.
 - `deploy/pb-serve.service` — optional systemd unit template for `pb serve`,
-  the read-only web UI (§5); the nightly cron path is untouched by it.
+  the web UI (§5); the nightly cron path is untouched by it.
 
 ## 1. Prerequisites
 
@@ -247,7 +247,7 @@ problem (missing `ntfy_topic` or failed delivery).
 ## 5. Serve the web UI (optional)
 
 Optional companion to the nightly job: run `pb serve` as a long-running
-process on the LXC and browse a read-only web view of the portfolio.
+process on the LXC and browse a web view of the portfolio.
 Nothing in this section changes the nightly cron path — `pb alert` and the
 watchdog keep running exactly as in §4, and the UI neither sends
 notifications nor touches alert state. For the page tour and the full
@@ -258,9 +258,15 @@ homelab side.
 It is safe only because it binds to `127.0.0.1` by default — nothing off the
 machine can reach it. The unit below pins `--host 127.0.0.1` for exactly
 that reason; do not bind a routable interface without an authenticating
-front proxy. The UI is read-only except that loading pages may refresh the
-price cache with fresh quotes; it never writes `portfolio.yaml`, the history
-file, or the alert-state file.
+front proxy. Loading a page never writes `portfolio.yaml`, the history file,
+or the alert-state file — the only write a plain page load performs is
+refreshing the price cache with fresh quotes.
+
+Two explicit confirm actions **do** write `portfolio.yaml` (**Record
+paycheck** and **Buy from cash → Confirm and record**), and they carry the
+same absence of authentication as every other route. A routable bind would
+therefore let anyone who can reach the port edit your config, not just read
+it — which is why the unit pins `--host 127.0.0.1`.
 
 ### Run it as a systemd unit
 
