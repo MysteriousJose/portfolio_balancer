@@ -205,12 +205,15 @@ def main(argv: list[str] | None = None) -> int:
     serve_parser = subparsers.add_parser(
         "serve",
         parents=[common],
-        help="Serve a read-only local web view of the portfolio.",
+        help="Serve a local web view of the portfolio.",
         description=(
-            "Serve a read-only local web view over the same engine as the "
-            "CLI. WARNING: the UI has NO authentication; binding to localhost "
-            "only is the security model. Overriding --host exposes the UI to "
-            "the network at your own risk."
+            "Serve a local web view over the same engine as the CLI. Reading "
+            "is the default, but two explicit confirm actions (Record "
+            "paycheck, Buy from cash) write portfolio.yaml. WARNING: the UI "
+            "has NO authentication; binding to localhost only is the "
+            "security model. Overriding --host exposes the UI to the network "
+            "at your own risk — anyone who can reach the port could edit "
+            "your config, not just read it."
         ),
     )
     serve_parser.add_argument(
@@ -256,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _cmd_serve(config_path: Path, *, host: str, port: int) -> int:
-    """Serve the read-only web UI via uvicorn; 0 on success, 1 on an
+    """Serve the web UI via uvicorn; 0 on success, 1 on an
     out-of-range port or a failed trial bind.
 
     The trial bind happens BEFORE importing the web package so the
