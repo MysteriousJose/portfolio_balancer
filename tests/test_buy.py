@@ -694,3 +694,125 @@ portfolio:
             record_cash_increment(config_path, 500)
 
         assert config_path.read_text(encoding="utf-8") == text
+
+
+class TestAtomicWriteAndBackup:
+    """The config write is atomic and leaves a restorable .bak behind.
+
+    `record.py` is the only code path that rewrites a user's
+    `portfolio.yaml`, and the web UI reaches it over an unauthenticated
+    localhost port — so a crash mid-write must never leave a truncated
+    config, and a bad edit must be undoable from disk.
+    """
+
+    CONFIG = """\
+portfolio:
+  targets:
+    VTI: 70
+    VXUS: 30
+  contribution: 500
+  positions:
+    VTI: 10
+  cash: 5000
+"""
+
+    def test_edit_leaves_a_backup_of_the_previous_contents(self, tmp_path):
+        config_path = _write(tmp_path, self.CONFIG)
+
+        record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+
+        backup = tmp_path / "portfolio.yaml.bak"
+        assert backup.read_text(encoding="utf-8") == self.CONFIG
+
+    def test_backup_rolls_to_the_state_before_the_latest_edit(self, tmp_path):
+        config_path = _write(tmp_path, self.CONFIG)
+        backup = tmp_path / "portfolio.yaml.bak"
+
+        record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+        after_first = config_path.read_text(encoding="utf-8")
+
+        record_cash_increment(config_path, 250.0)
+
+        # One generation, not a trail: the .bak is the pre-second-edit file.
+        assert backup.read_text(encoding="utf-8") == after_first
+        assert "cash: 5150" in config_path.read_text(encoding="utf-8")
+
+    def test_no_temporary_files_are_left_behind(self, tmp_path):
+        config_path = _write(tmp_path, self.CONFIG)
+
+        record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+
+        # mkstemp debris (including the dot-prefixed temp name) must not
+        # accumulate next to the config.
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            "portfolio.yaml",
+            "portfolio.yaml.bak",
+        ]
+
+    def test_file_permissions_survive_the_replace(self, tmp_path):
+        # os.replace swaps in the mkstemp file, which is 0600 by default;
+        # without the chmod the config would silently tighten.
+        config_path = _write(tmp_path, self.CONFIG)
+        config_path.chmod(0o640)
+
+        record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+
+        assert config_path.stat().st_mode & 0o777 == 0o640
+
+    def test_backup_matches_the_source_permissions(self, tmp_path):
+        # A 0600 portfolio.yaml must not leak its holdings through a
+        # world-readable .bak.
+        config_path = _write(tmp_path, self.CONFIG)
+        config_path.chmod(0o600)
+
+        record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+
+        assert (tmp_path / "portfolio.yaml.bak").stat().st_mode & 0o777 == 0o600
+
+    def test_a_rejected_edit_writes_neither_config_nor_backup(self, tmp_path):
+        # Validation happens before any write, so a refused purchase (cash
+        # too low) leaves the directory exactly as it was.
+        config_path = _write(tmp_path, self.CONFIG)
+
+        with pytest.raises(PortfolioEditError, match="update the cash line"):
+            record_purchase(config_path, "VTI", 1.5, cash_dollars=99_999.0)
+
+        assert config_path.read_text(encoding="utf-8") == self.CONFIG
+        assert not (tmp_path / "portfolio.yaml.bak").exists()
+
+    def test_an_unsafe_edit_writes_neither_config_nor_backup(self, tmp_path):
+        text = "portfolio:\n  cash: 1000\n  cash: 900\n"
+        config_path = _write(tmp_path, text)
+
+        with pytest.raises(PortfolioEditError):
+            record_cash_increment(config_path, 500)
+
+        assert config_path.read_text(encoding="utf-8") == text
+        assert not (tmp_path / "portfolio.yaml.bak").exists()
+
+    def test_a_failed_replace_leaves_the_original_intact(
+        self, tmp_path, monkeypatch
+    ):
+        # The dangerous window is between the temp file and the replace.
+        # Blowing up os.replace must leave the readable original untouched
+        # and no temp debris behind.
+        config_path = _write(tmp_path, self.CONFIG)
+        original = config_path.read_text(encoding="utf-8")
+
+        def _boom(src, dst):
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("os.replace", _boom)
+
+        with pytest.raises(PortfolioEditError, match="Cannot write"):
+            record_purchase(config_path, "VTI", 1.5, cash_dollars=100.0)
+
+        assert config_path.read_text(encoding="utf-8") == original
+        # The .bak is written before the replace, so it may exist even
+        # though the edit did not land. That is harmless — it holds a copy
+        # of the file that is still on disk — but no temp file may survive.
+        assert (tmp_path / "portfolio.yaml.bak").read_text(encoding="utf-8") == original
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            "portfolio.yaml",
+            "portfolio.yaml.bak",
+        ]

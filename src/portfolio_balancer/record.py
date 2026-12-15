@@ -12,11 +12,18 @@ raises PortfolioEditError rather than
 risking a silent rewrite. Shares are written with three decimal places
 (matching the repo's example config); cash is written as a rounded dollar
 amount with trailing zeros trimmed.
+
+These are the only edits in the project that rewrite a user's
+``portfolio.yaml``, so the write itself is atomic and leaves a rolling
+``.bak`` behind — see :func:`_write_atomically`.
 """
 
 from __future__ import annotations
 
+import os
 import re
+import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -152,10 +159,7 @@ def record_purchase(
             f"{indent}  {ticker}: {new_shares:.3f}{ending}",
         ]
 
-    try:
-        path.write_text("".join(lines), encoding="utf-8")
-    except OSError as exc:
-        raise PortfolioEditError(f"Cannot write {path}: {exc}") from exc
+    _write_atomically(path, "".join(lines))
 
     return PurchaseEdit(
         ticker=ticker,
@@ -204,10 +208,7 @@ def record_cash_increment(path: Path, dollars: float) -> CashIncrementEdit:
         f"{_line_ending(lines[cash.index])}"
     )
 
-    try:
-        path.write_text("".join(lines), encoding="utf-8")
-    except OSError as exc:
-        raise PortfolioEditError(f"Cannot write {path}: {exc}") from exc
+    _write_atomically(path, "".join(lines))
 
     return CashIncrementEdit(previous_cash=previous_cash, new_cash=new_cash)
 
@@ -237,6 +238,80 @@ class _CashLine:
     indent: str
     value: float
     tail: str  # trailing whitespace and/or comment after the value
+
+
+def _backup_path(path: Path) -> Path:
+    """The rolling backup for *path*: ``portfolio.yaml`` → ``portfolio.yaml.bak``."""
+    return path.with_name(f"{path.name}.bak")
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    """Replace *path* with *text* so it is never left half-written.
+
+    Two safety nets, because this is the only code path that rewrites the
+    user's ``portfolio.yaml`` — and since the web UI reaches it over an
+    unauthenticated localhost port, a truncated config is a real failure
+    mode rather than a theoretical one:
+
+    1. **A rolling ``.bak``** of the previous contents, written before the
+       new one lands. One generation is enough to undo a bad edit; a
+       timestamped trail is what version control is for. The backup is of
+       the file as read at the start of this edit, which the line editor
+       has already validated, so it is a known-good copy by construction.
+    2. **A same-directory temp file**, flushed and fsync'd, then
+       ``os.replace``'d over the target. ``os.replace`` is atomic within a
+       filesystem, so a crash mid-write leaves either the old file or the
+       new one — never a partial ``portfolio.yaml``.
+
+    The target's permission bits are copied onto the temp file first, so
+    the replace does not silently tighten them to ``mkstemp``'s 0600.
+
+    Ordering matters: the backup is written before the temp file exists,
+    so every failure path leaves the original config untouched.
+    """
+    try:
+        previous = path.read_bytes()
+    except FileNotFoundError:
+        previous = None  # nothing to back up; the edit creates the file
+    except OSError as exc:
+        raise PortfolioEditError(
+            f"Cannot read {path} to back it up: {exc}"
+        ) from exc
+
+    if previous is not None:
+        try:
+            backup = _backup_path(path)
+            backup.write_bytes(previous)
+            # Match the source's mode: a 0600 portfolio.yaml must not leak
+            # its holdings through a world-readable .bak.
+            os.chmod(backup, stat.S_IMODE(path.stat().st_mode))
+        except OSError as exc:
+            raise PortfolioEditError(
+                f"Cannot write the backup of {path} to {_backup_path(path)}: {exc}"
+            ) from exc
+
+    temp_path: Path | None = None
+    try:
+        descriptor, temp_name = tempfile.mkstemp(
+            dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp"
+        )
+        temp_path = Path(temp_name)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temp_path, stat.S_IMODE(path.stat().st_mode))
+        except OSError:
+            pass  # permissions are a nicety; the atomic replace still matters
+        os.replace(temp_path, path)
+        temp_path = None
+    except OSError as exc:
+        raise PortfolioEditError(f"Cannot write {path}: {exc}") from exc
+    finally:
+        if temp_path is not None:
+            # Failed before the replace landed: never leave debris behind.
+            temp_path.unlink(missing_ok=True)
 
 
 def _is_content_line(line: str) -> bool:

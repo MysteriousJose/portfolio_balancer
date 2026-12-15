@@ -742,3 +742,195 @@ def test_serve_help_pins_defaults_and_no_auth_warning(monkeypatch, capsys):
     # ... and the --host option's own help text.
     assert "no authentication" in help_text
     assert "localhost-only binding is the security model" in help_text
+
+
+# --- Direct contribution, paycheck recording, and buy-from-cash ----------
+#
+# These three forms go beyond v3WEB_CONTRACT.md's read-only paycheck page:
+# the contribution planner and the buy preview write nothing, while "Record
+# paycheck" and "Confirm and record" are the only routes that edit
+# portfolio.yaml (income/cash lines and a position line respectively).
+
+
+def _config_text(config_path):
+    return config_path.read_text(encoding="utf-8")
+
+
+def test_paycheck_page_offers_all_three_forms(client):
+    body = client.get("/paycheck").text
+    assert 'action="/plan/paycheck"' in body
+    assert 'action="/plan/contribution"' in body
+    assert 'action="/paycheck/record"' in body
+    assert 'name="amount"' in body
+    assert 'name="income"' in body
+    # The write route is labelled as such.
+    assert "Writes to portfolio.yaml" in body
+
+
+def test_contribution_post_deploys_exactly_the_entered_amount(client, config_path):
+    # 25% of $5,000 would be $1,250; the direct form must ignore that model.
+    before = _config_text(config_path)
+    response = client.post("/plan/contribution", data={"amount": "300"})
+    assert response.status_code == 200
+    assert "300.00" in response.text
+    assert "1,250.00" not in response.text
+    assert "direct contribution of $300.00" in response.text
+    assert _config_text(config_path) == before  # planning writes nothing
+
+
+@pytest.mark.parametrize("amount", ["abc", "-5", "0", "nan"])
+def test_contribution_post_rejects_bad_amount(client, config_path, amount):
+    before = _config_text(config_path)
+    response = client.post("/plan/contribution", data={"amount": amount})
+    assert response.status_code == 200
+    assert "Enter a positive contribution amount" in response.text
+    assert _config_text(config_path) == before
+
+
+def test_record_paycheck_writes_income_and_cash(client, config_path):
+    response = client.post("/paycheck/record", data={"income": "5000"})
+    assert response.status_code == 200
+    body = response.text
+    assert "Recorded in the config" in body
+    assert "income set to $5,000.00" in body
+    # The fixture's cash line starts at 0, so the paycheck lands there.
+    assert "cash $0.00 → $5,000.00" in body
+    # And the plan for 25% of the new income is shown.
+    assert "1,250.00" in body
+
+    from portfolio_balancer.config import load_config
+
+    config = load_config(config_path)
+    assert config.contribution.income == 5000.0
+    assert config.cash == 5000.0
+
+
+def test_record_paycheck_invalid_amount_writes_nothing(client, config_path):
+    before = _config_text(config_path)
+    response = client.post("/paycheck/record", data={"income": "-1"})
+    assert response.status_code == 200
+    assert "Enter a positive income amount" in response.text
+    assert _config_text(config_path) == before
+
+
+def test_record_paycheck_warns_when_config_has_no_cash_line(
+    tmp_path, state_paths
+):
+    # A fixed-contribution config has no income: line either; both missing
+    # lines are warnings, not a failed request.
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "contribution": 500,
+                    "positions": {"VTI": 10, "VXUS": 20},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _make_client(config_path, state_paths)
+    response = client.post("/paycheck/record", data={"income": "100"})
+    assert response.status_code == 200
+    assert "income not updated" in response.text
+    # Autoescaping turns the quotes in the message into entities.
+    assert "no &#39;cash:&#39; line in the config" in response.text
+
+
+def test_plan_page_offers_buy_form_with_target_tickers(client):
+    body = client.get("/plan").text
+    assert 'action="/plan/buy"' in body
+    assert 'name="ticker"' in body
+    assert 'value="VTI"' in body
+    assert 'value="VXUS"' in body
+    assert 'action="/plan/buy/confirm"' not in body  # only after a preview
+
+
+def test_buy_preview_shares_and_cash_without_writing(client, config_path):
+    before = _config_text(config_path)
+    response = client.post("/plan/buy", data={"ticker": "VTI", "amount": "100"})
+    assert response.status_code == 200
+    body = response.text
+    # VTI is $100/share in the fixture: $100 buys exactly 1.000 shares.
+    assert "1.000" in body
+    assert "$100.00/share" in body
+    assert 'action="/plan/buy/confirm"' in body
+    assert _config_text(config_path) == before  # preview writes nothing
+
+
+@pytest.mark.parametrize(
+    "form",
+    [{"ticker": "NOPE", "amount": "100"}, {"ticker": "VTI", "amount": "0"}],
+)
+def test_buy_preview_rejects_bad_input(client, config_path, form):
+    before = _config_text(config_path)
+    response = client.post("/plan/buy", data=form)
+    assert response.status_code == 200
+    assert "form-error" in response.text
+    assert _config_text(config_path) == before
+
+
+def test_buy_confirm_records_shares_and_deducts_cash(tmp_path, state_paths):
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "contribution": 500,
+                    "positions": {"VTI": 10, "VXUS": 20},
+                    "cash": 500,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _make_client(config_path, state_paths)
+
+    response = client.post(
+        "/plan/buy/confirm", data={"ticker": "VTI", "amount": "200"}
+    )
+    assert response.status_code == 200
+    assert "Recorded $200.00 of VTI at $100.00/share" in response.text
+    assert "+2.000 shares (new total: 12.000)" in response.text
+    assert "cash $500.00 → $300.00" in response.text
+
+    from portfolio_balancer.config import load_config
+
+    config = load_config(config_path)
+    assert config.positions["VTI"] == 12.0
+    assert config.cash == 300.0
+
+
+def test_buy_confirm_rejects_over_spend_and_writes_nothing(
+    tmp_path, state_paths
+):
+    config_path = tmp_path / "portfolio.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "contribution": 500,
+                    "positions": {"VTI": 10, "VXUS": 20},
+                    "cash": 50,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _make_client(config_path, state_paths)
+    before = _config_text(config_path)
+
+    response = client.post(
+        "/plan/buy/confirm", data={"ticker": "VTI", "amount": "200"}
+    )
+    assert response.status_code == 200
+    # record_purchase refuses a negative cash balance; the message surfaces.
+    assert "update the cash line" in response.text
+    assert _config_text(config_path) == before

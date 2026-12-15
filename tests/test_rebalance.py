@@ -6,7 +6,14 @@ total a round number.
 
 import pytest
 
-from portfolio_balancer.rebalance import Allocation, make_plan, resolve_contribution
+from portfolio_balancer.rebalance import (
+    DUST_SHARE_THRESHOLD,
+    RESTORED_EPSILON_POINTS,
+    Allocation,
+    _fold_dust_buys,
+    make_plan,
+    resolve_contribution,
+)
 
 TARGETS_70_30 = {"VTI": 70.0, "VXUS": 30.0}
 PRICE_100 = {"VTI": 100.0, "VXUS": 100.0}
@@ -259,6 +266,77 @@ class TestResolveContribution:
                 percent_of_income=None,
                 default_income=None,
             )
+
+
+class TestDustBuys:
+    """A rebalance buy too small to place is folded into the pro-rata line.
+
+    VTI 20 sh @ $350 = $7,000 and VXUS 37.499 sh @ $80 = $2,999.92 give a
+    required VXUS buy of exactly $0.08 — one tenth of a cent a share, the
+    "$0.08 of this paycheck goes to VXUS (~0.0 sh)" line that told the user
+    nothing actionable.
+    """
+
+    TARGETS = {"VTI": 70.0, "VXUS": 30.0}
+    PRICES = {"VTI": 350.0, "VXUS": 80.0}
+    POSITIONS = {"VTI": 20, "VXUS": 37.499}
+
+    def _plan(self, contribution):
+        return make_plan(
+            contribution, self.TARGETS, self.POSITIONS, self.PRICES
+        )
+
+    def test_dust_buy_is_folded_into_the_pro_rata_remainder(self):
+        plan = self._plan(400.0)
+        # The $0.08 restore buy is gone ...
+        assert plan.rebalance_buys == ()
+        # ... and the whole paycheck is one pro-rata line instead.
+        assert _by_ticker(plan.remainder) == {"VTI": 280.0, "VXUS": 120.0}
+        _assert_sums_to(400.0, plan.rebalance_buys + plan.remainder)
+
+    def test_folded_dust_still_reports_the_targets_restored(self):
+        # Honesty check: the residual drift is measured from the *kept*
+        # buys, so a folded-away buy cannot make the plan claim a restore
+        # it did not actually execute.
+        plan = self._plan(400.0)
+        assert plan.targets_restored is True
+        for asset in plan.residual_drift:
+            assert asset.absolute_drift_points < RESTORED_EPSILON_POINTS
+
+    def test_a_buy_above_the_threshold_is_kept(self):
+        # $8.01 of VXUS at $80 is 0.1001 sh — over the line, so it stands.
+        buy = Allocation("VXUS", 8.01)
+        assert _fold_dust_buys((buy,), self.PRICES) == (buy,)
+
+    def test_the_threshold_is_inclusive_at_the_boundary(self):
+        # Exactly 0.1 sh ($8.00 at $80) is still dust: "at most" the
+        # threshold folds, one hair over does not.
+        assert _fold_dust_buys((Allocation("VXUS", 8.00),), self.PRICES) == ()
+        assert DUST_SHARE_THRESHOLD == 0.1
+
+    def test_a_buy_with_no_usable_price_is_never_folded(self):
+        # Without a price the share count cannot be measured, so the buy is
+        # kept rather than folded on a guess.
+        for prices in ({}, {"VXUS": 0.0}, {"VXUS": -80.0}):
+            buy = Allocation("VXUS", 0.01)
+            assert _fold_dust_buys((buy,), prices) == (buy,)
+
+    def test_folded_dust_keeps_the_lines_summing_to_the_contribution(self):
+        # The invariant the guidance depends on: however much dust is
+        # folded, the rebalance line and the pro-rata line together still
+        # account for every dollar of the paycheck.
+        for contribution in (0.08, 1.0, 8.0, 100.0, 400.0, 1_234.56):
+            plan = self._plan(contribution)
+            _assert_sums_to(contribution, plan.rebalance_buys + plan.remainder)
+
+    def test_shortfall_path_does_not_fold(self):
+        # A shortfall contribution is entirely destined for underweights and
+        # has no pro-rata line to fold into; splitting it pro-rata across
+        # *all* targets would push dollars at overweights. $0.01 < the $0.08
+        # required, so the shortfall branch runs and keeps its dust buy.
+        plan = self._plan(0.01)
+        assert _by_ticker(plan.rebalance_buys) == {"VXUS": 0.01}
+        assert plan.remainder == ()
 
 
 def test_allocation_is_frozen():

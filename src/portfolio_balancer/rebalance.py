@@ -18,6 +18,11 @@ contribution is reported.
 Cash never participates (issue #45): weights and drift are computed over
 invested value alone, so parked cash cannot dilute the split or spawn
 micro-buy recommendations when the holdings are already on target (#46).
+
+Dust buys never reach the guidance either: a rebalance buy worth at most
+``DUST_SHARE_THRESHOLD`` shares is folded into the pro-rata remainder, so a
+near-on-target portfolio prints one actionable pro-rata line instead of a
+``$0.08 of this paycheck goes to VTI (~0.0 sh)`` line nobody can place.
 """
 
 from __future__ import annotations
@@ -37,6 +42,11 @@ _ALL_UNDERWEIGHT_EPSILON = 1e-9
 # targets counts as restored; the CLI also uses this threshold to decide
 # which residual-drift lines to print.
 RESTORED_EPSILON_POINTS = 0.05
+
+# A rebalance buy worth at most this many shares is dust: too small to place
+# as an order of its own, and noise in the guidance. Its dollars join the
+# pro-rata remainder instead of getting a line of their own.
+DUST_SHARE_THRESHOLD = 0.1
 
 
 @dataclass(frozen=True)
@@ -125,13 +135,15 @@ def make_plan(
             a.ticker: a.target_percent / 100.0 * post_total - values.get(a.ticker, 0.0)
             for a in underweights
         }
-        buys = _pro_rata(required, exact_buys)
+        buys = _fold_dust_buys(_pro_rata(required, exact_buys), prices)
         new_values = _post_buy_values(targets, values, buys)
         residual = compute_drift_from_values(targets, new_values)
         return RebalancePlan(
             contribution,
             buys,
-            _pro_rata(contribution - required, targets),
+            # Whatever the kept buys did not use — dust included — so the
+            # two guidance lines always sum to the contribution.
+            _pro_rata(contribution - _deployed(buys), targets),
             all(
                 asset.absolute_drift_points < RESTORED_EPSILON_POINTS
                 for asset in residual.assets
@@ -144,6 +156,10 @@ def make_plan(
     # weights instead. Like the exact-restore path, the restored flag reports
     # the measured outcome (an empty portfolio deployed pro-rata lands exactly
     # on target), never an assumption.
+    # No dust folding here: every dollar of a shortfall contribution is
+    # destined for an underweight, and there is no pro-rata remainder line
+    # to fold into. Splitting it pro-rata across *all* targets would push
+    # money at overweights the shortfall branch deliberately avoids.
     buys = _pro_rata(contribution, shortfalls if total > 0 else targets)
     new_values = _post_buy_values(targets, values, buys)
     residual = compute_drift_from_values(targets, new_values)
@@ -195,6 +211,41 @@ def resolve_contribution(
         return fixed_amount, f"fixed ${fixed_amount:,.2f}"
 
     raise ValueError("no contribution model configured")
+
+
+def _deployed(allocations: tuple[Allocation, ...]) -> float:
+    """Total dollars across *allocations*."""
+    return sum(allocation.dollars for allocation in allocations)
+
+
+def _fold_dust_buys(
+    buys: tuple[Allocation, ...], prices: Mapping[str, float]
+) -> tuple[Allocation, ...]:
+    """Drop buys too small to be worth an order, keeping the rest as-is.
+
+    A buy is dust when it is worth at most ``DUST_SHARE_THRESHOLD`` shares
+    at the ticker's price. A ticker with no usable price cannot be measured
+    in shares, so its buy is kept rather than folded on a guess.
+
+    The dropped dollars are not lost: the caller sizes the pro-rata remainder
+    from ``contribution - _deployed(kept)``, so the dust lands in the
+    pro-rata line. The residual drift is measured from *kept* only, which
+    keeps ``targets_restored`` an honest report of the plan.
+
+    Only the exact-restore path folds. The shortfall path has no remainder
+    line to fold into, and a pro-rata-to-targets remainder there would push
+    dollars at overweights that branch exists to avoid.
+    """
+    kept = [
+        buy
+        for buy in buys
+        if not (
+            (price := prices.get(buy.ticker)) is not None
+            and price > 0
+            and buy.dollars / price <= DUST_SHARE_THRESHOLD
+        )
+    ]
+    return tuple(kept)
 
 
 def _all_values(

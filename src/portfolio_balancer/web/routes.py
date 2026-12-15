@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -23,9 +23,15 @@ from starlette.templating import Jinja2Templates
 
 from .. import cli
 from ..alerting import AlertStateError, load_alert_state, priority_for, should_alert
-from ..config import ConfigError, PortfolioConfig, load_config
+from ..config import ConfigError, PortfolioConfig, load_config, update_income
 from ..drift import DriftReport, compute_drift
 from ..history import load_history
+from ..record import (
+    PortfolioEditError,
+    PurchaseEdit,
+    record_cash_increment,
+    record_purchase,
+)
 from ..rebalance import RebalancePlan, make_plan, resolve_contribution
 from ..state import (
     CacheError,
@@ -44,6 +50,28 @@ HISTORY_PAGE_SIZE = 20
 
 # Exact message the contract pins for a bad paycheck form submission.
 INCOME_FORM_ERROR = "Enter a positive income amount"
+
+# Same rule, own message, for the two forms added on top of the contract:
+# a direct contribution amount and the buy-from-cash form.
+CONTRIBUTION_FORM_ERROR = "Enter a positive contribution amount"
+BUY_FORM_ERROR = "Enter a positive dollar amount"
+
+
+def _positive_amount(raw: str | None) -> float | None:
+    """Parse a form field as a strictly positive, finite dollar amount.
+
+    ``float()`` also parses "nan"/"inf" and ``nan <= 0`` is False, so the
+    finiteness check is what keeps non-finite input out of the planners.
+    """
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return value
 
 
 @dataclass(frozen=True)
@@ -96,23 +124,10 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
         data, error = _load_page(seams)
         if error is not None:
             return _error_response(seams, request, error)
-        try:
-            amount, description = resolve_contribution(
-                income_override=None,
-                fixed_amount=data.config.contribution.amount,
-                percent_of_income=data.config.contribution.percent_of_income,
-                default_income=data.config.contribution.income,
-            )
-        except ValueError as exc:
-            return _error_response(seams, request, exc)
-        plan = make_plan(
-            amount,
-            data.config.targets,
-            data.config.positions,
-            data.prices_map,
-        )
-        context = _base_context(seams, data, active="plan")
-        context.update(_plan_context(data, amount, description, plan))
+        context, error = _plan_page_context(seams, data)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context.update(buy_error=None, buy_preview=None, buy_recorded=None)
         return seams.templates.TemplateResponse(request, "plan.html", context)
 
     @app.get("/paycheck")
@@ -124,9 +139,222 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
         context.update(
             form_error=None,
             result=None,
+            recorded=None,
+            record_warnings=[],
             contribution_note=_contribution_note(data.config),
         )
         return seams.templates.TemplateResponse(request, "paycheck.html", context)
+
+    @app.post("/plan/contribution")
+    async def contribution_post(request: Request):
+        """Plan a direct dollar contribution, bypassing the income math.
+
+        The amount is deployed exactly as entered (no percent_of_income /
+        fixed-contribution resolution). Nothing is persisted.
+        """
+        data, error = await run_in_threadpool(_load_page, seams)
+        if error is not None:
+            return _error_response(seams, request, error)
+
+        form = _parse_form(await request.body())
+        amount = _positive_amount(form.get("amount"))
+        context = _base_context(seams, data, active="paycheck")
+        if amount is None:
+            context.update(
+                form_error=CONTRIBUTION_FORM_ERROR,
+                result=None,
+                recorded=None,
+                record_warnings=[],
+                contribution_note=_contribution_note(data.config),
+            )
+            return seams.templates.TemplateResponse(request, "paycheck.html", context)
+
+        plan = make_plan(
+            amount,
+            data.config.targets,
+            data.config.positions,
+            data.prices_map,
+        )
+        context.update(
+            _plan_context(
+                data, amount, f"direct contribution of ${amount:,.2f}", plan
+            ),
+            form_error=None,
+            result=True,
+            recorded=None,
+            record_warnings=[],
+            contribution_note=_contribution_note(data.config),
+        )
+        return seams.templates.TemplateResponse(request, "paycheck.html", context)
+
+    @app.post("/paycheck/record")
+    async def paycheck_record_post(request: Request):
+        """Record a paycheck: persist it as income and as a cash increment.
+
+        This is the web counterpart of ``pb paycheck`` + its income-update
+        prompt: ``income:`` is rewritten in portfolio.yaml and the paycheck
+        amount is added to the ``cash:`` line. Both writes are optional in
+        the file's shape (no ``income:`` line, no ``cash:`` line), so a
+        failure there is reported as a warning next to the plan instead of
+        failing the request. The plan itself is never blocked by a write.
+        """
+        data, error = await run_in_threadpool(_load_page, seams)
+        if error is not None:
+            return _error_response(seams, request, error)
+
+        form = _parse_form(await request.body())
+        income = _positive_amount(form.get("income"))
+        context = _base_context(seams, data, active="paycheck")
+        if income is None:
+            context.update(
+                form_error=INCOME_FORM_ERROR,
+                result=None,
+                recorded=None,
+                record_warnings=[],
+                contribution_note=_contribution_note(data.config),
+            )
+            return seams.templates.TemplateResponse(request, "paycheck.html", context)
+
+        recorded, record_warnings = _record_paycheck(seams, income)
+        try:
+            amount, description = resolve_contribution(
+                income_override=income,
+                fixed_amount=data.config.contribution.amount,
+                percent_of_income=data.config.contribution.percent_of_income,
+                default_income=data.config.contribution.income,
+                source_label="paycheck income",
+            )
+        except ValueError as exc:
+            return _error_response(seams, request, exc)
+        plan = make_plan(
+            amount,
+            data.config.targets,
+            data.config.positions,
+            data.prices_map,
+        )
+        context.update(
+            _plan_context(data, amount, description, plan),
+            form_error=None,
+            result=True,
+            submitted_income=income,
+            recorded=recorded,
+            record_warnings=record_warnings,
+            contribution_note=_contribution_note(data.config),
+        )
+        return seams.templates.TemplateResponse(request, "paycheck.html", context)
+
+    @app.post("/plan/buy")
+    async def buy_preview(request: Request):
+        """Preview a buy of *amount* dollars of one ticker (no write).
+
+        Renders the plan page with the share count, the price used, and the
+        cash balance before/after, plus a confirm form. Nothing touches the
+        config until POST /plan/buy/confirm.
+        """
+        data, error = await run_in_threadpool(_load_page, seams)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context, error = _plan_page_context(seams, data)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context.update(buy_error=None, buy_preview=None, buy_recorded=None)
+
+        form = _parse_form(await request.body())
+        ticker = (form.get("ticker") or "").strip()
+        amount = _positive_amount(form.get("amount"))
+        if ticker not in data.config.targets:
+            context["buy_error"] = f"'{ticker}' is not a target ticker"
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+        if amount is None:
+            context["buy_error"] = BUY_FORM_ERROR
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+
+        price = data.prices_map.get(ticker)
+        if price is None or price <= 0:
+            context["buy_error"] = f"no usable price for {ticker}"
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+
+        cash = data.config.cash
+        cash_after = round(cash - amount, 2)
+        context["buy_preview"] = {
+            "ticker": ticker,
+            "amount": amount,
+            "price": price,
+            "shares": amount / price,
+            # Pre-formatted so the template stays dumb and a negative cash
+            # balance renders as "-$250.00", not "$-250.00".
+            "amount_label": f"${amount:,.2f}",
+            "price_label": f"${price:,.2f}",
+            "shares_label": f"{amount / price:.3f}",
+            "cash_before_label": f"${cash:,.2f}",
+            "cash_after_label": (
+                f"-${abs(cash_after):,.2f}" if cash_after < 0 else f"${cash_after:,.2f}"
+            ),
+            # Only meaningful when the file actually has a cash line; with
+            # none, config.cash is 0 and the write leaves cash alone.
+            "has_cash_line": cash > 0,
+            # record_purchase refuses to write a negative cash balance.
+            "insufficient_cash": 0 < cash < amount,
+        }
+        return seams.templates.TemplateResponse(request, "plan.html", context)
+
+    @app.post("/plan/buy/confirm")
+    async def buy_confirm(request: Request):
+        """Record the previewed buy in portfolio.yaml (the one config write).
+
+        Adds the shares to the ticker's position line and subtracts the
+        dollars from the ``cash:`` line, both through record.py's line
+        editor (comments and layout survive). The rendered plan is then
+        recomputed from the edited values so the page shows the new state.
+        """
+        data, error = await run_in_threadpool(_load_page, seams)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context, error = _plan_page_context(seams, data)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context.update(buy_error=None, buy_preview=None, buy_recorded=None)
+
+        form = _parse_form(await request.body())
+        ticker = (form.get("ticker") or "").strip()
+        amount = _positive_amount(form.get("amount"))
+        if ticker not in data.config.targets:
+            context["buy_error"] = f"'{ticker}' is not a target ticker"
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+        if amount is None:
+            context["buy_error"] = BUY_FORM_ERROR
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+
+        price = data.prices_map.get(ticker)
+        if price is None or price <= 0:
+            context["buy_error"] = f"no usable price for {ticker}"
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+
+        try:
+            edit = await run_in_threadpool(
+                record_purchase,
+                seams.config_path,
+                ticker,
+                amount / price,
+                cash_dollars=amount,
+            )
+        except PortfolioEditError as exc:
+            context["buy_error"] = str(exc)
+            return seams.templates.TemplateResponse(request, "plan.html", context)
+
+        # Rebuild the whole page from the values record.py just wrote, so the
+        # contribution plan and guidance below the confirmation reflect the
+        # new position instead of the pre-buy one.
+        updated = _post_purchase_page(seams, data, edit, ticker)
+        context, error = _plan_page_context(seams, updated)
+        if error is not None:
+            return _error_response(seams, request, error)
+        context.update(
+            buy_error=None,
+            buy_preview=None,
+            buy_recorded=_format_purchase(edit, ticker, amount, price),
+        )
+        return seams.templates.TemplateResponse(request, "plan.html", context)
 
     @app.post("/plan/paycheck")
     async def paycheck_post(request: Request):
@@ -152,6 +380,8 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             context.update(
                 form_error=INCOME_FORM_ERROR,
                 result=None,
+                recorded=None,
+                record_warnings=[],
                 contribution_note=_contribution_note(data.config),
             )
             return seams.templates.TemplateResponse(request, "paycheck.html", context)
@@ -178,6 +408,8 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
             form_error=None,
             result=True,
             submitted_income=income,
+            recorded=None,
+            record_warnings=[],
             contribution_note=_contribution_note(data.config),
         )
         return seams.templates.TemplateResponse(request, "paycheck.html", context)
@@ -312,6 +544,97 @@ def _base_context(seams: WebSeams, data: PageData, *, active: str) -> dict:
         "now_dt": data.now_dt,
         "active": active,
     }
+
+
+def _plan_page_context(seams: WebSeams, data: PageData) -> tuple[dict, Exception | None]:
+    """The plan page's context (contribution + guidance), or its error.
+
+    Shared by GET /plan and the two buy routes so every render of
+    plan.html shows the same contribution plan above the buy form.
+    """
+    try:
+        amount, description = resolve_contribution(
+            income_override=None,
+            fixed_amount=data.config.contribution.amount,
+            percent_of_income=data.config.contribution.percent_of_income,
+            default_income=data.config.contribution.income,
+        )
+    except ValueError as exc:
+        return {}, exc
+    plan = make_plan(
+        amount,
+        data.config.targets,
+        data.config.positions,
+        data.prices_map,
+    )
+    return _base_context(seams, data, active="plan") | _plan_context(
+        data, amount, description, plan
+    ), None
+
+
+def _record_paycheck(seams: WebSeams, income: float) -> tuple[list[str], list[str]]:
+    """Persist *income* as the config's income and as a cash increment.
+
+    Returns (recorded, warnings): the lines describing what changed, and
+    the lines describing what could not be changed. A config without an
+    ``income:`` line (fixed-contribution configs) or without a ``cash:``
+    line is not an error — the CLI warns the same way.
+    """
+    recorded: list[str] = []
+    warnings: list[str] = []
+    try:
+        update_income(seams.config_path, income)
+    except (ConfigError, OSError) as exc:
+        warnings.append(f"income not updated: {exc}")
+    else:
+        recorded.append(f"income set to ${income:,.2f}")
+
+    try:
+        cash_edit = record_cash_increment(seams.config_path, income)
+    except PortfolioEditError as exc:
+        warnings.append(f"cash not updated: {exc}")
+    else:
+        if cash_edit.previous_cash is not None:
+            recorded.append(
+                f"cash ${cash_edit.previous_cash:,.2f} \u2192 "
+                f"${cash_edit.new_cash:,.2f}"
+            )
+        else:
+            warnings.append("no 'cash:' line in the config; cash left alone")
+    return recorded, warnings
+
+
+def _format_purchase(
+    edit: PurchaseEdit, ticker: str, amount: float, price: float
+) -> str:
+    """One-line confirmation of a recorded buy (mirrors `pb buy`'s output)."""
+    line = (
+        f"Recorded ${amount:,.2f} of {ticker} at ${price:,.2f}/share \u2192 "
+        f"+{edit.shares_added:.3f} shares (new total: {edit.new_shares:.3f})"
+    )
+    if edit.previous_cash is not None:
+        line += (
+            f"; cash ${edit.previous_cash:,.2f} \u2192 ${edit.new_cash:,.2f}"
+        )
+    return line
+
+
+def _post_purchase_page(
+    seams: WebSeams, data: PageData, edit: PurchaseEdit, ticker: str
+) -> PageData:
+    """Re-derive the page's numbers from the values record.py just wrote.
+
+    Reloading the config would mean a second price fetch; record_purchase
+    already reports the exact shares and cash it wrote, so the config and
+    drift report are rebuilt from those instead.
+    """
+    positions = dict(data.config.positions)
+    positions[ticker] = edit.new_shares
+    cash = data.config.cash if edit.new_cash is None else edit.new_cash
+    config = replace(data.config, positions=positions, cash=cash)
+    prices_map = {entry.ticker: entry.price for entry in data.resolved}
+    report = compute_drift(config.targets, positions, prices_map, cash)
+    return replace(data, config=config, report=report, prices_map=prices_map)
 
 
 def _plan_context(

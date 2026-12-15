@@ -37,9 +37,12 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M12 | Homelab serve + docs: localhost bind, SSH tunnel, web-ui docs | 🟡 `pb serve` CLI + docs landed; homelab tunnel verification pending |
 | Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
 
-**Web UI:** `pb serve` runs a read-only local web view (dashboard, plan,
-paycheck, alerts, history) over the same engine — no auth, localhost-only by
-default. See [docs/web-ui.md](docs/web-ui.md).
+**Web UI:** `pb serve` runs a local web view (dashboard, plan, paycheck,
+alerts, history) over the same engine — no auth, localhost-only by default.
+Pages are read-only except two explicit actions: **Record paycheck** (writes
+the `income:` and `cash:` lines) and **Buy from cash** on the Plan page
+(preview, then confirm to add shares and deduct cash). See
+[docs/web-ui.md](docs/web-ui.md).
 
 ## Installation
 
@@ -191,6 +194,9 @@ Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the
 Without drift, the re-balance line is skipped and the whole contribution goes pro-rata —
 an on-target portfolio never gets a micro-buy recommendation, even when the
 `cash:` line is non-zero (issue #46; cash never enters the split math).
+A re-balance buy worth under `0.1` shares is dust too: its dollars are folded into
+the pro-rata line instead of printing a `$0.08 of this paycheck goes to VXUS
+(~0.0 sh)` line nobody can place.
 When the contribution can't fully cover the re-balance, all of it goes to the underweights
 and the residual drift after the contribution is shown:
 
