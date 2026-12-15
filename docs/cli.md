@@ -430,6 +430,33 @@ the only write any request performs is refreshing the local price cache.
 | `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
 | `1` | Invalid `--port` (outside 1–65535), or trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
 
+## `pb gui`
+
+Opens the same web view as `pb serve` in a native desktop window (pywebview
+on the system GTK/WebKit2GTK). Picks a free loopback port, serves the app
+in-process on `127.0.0.1`, and shuts the server down cleanly when the window
+closes. Needs a desktop session and the desktop extra
+(`uv sync --group desktop`); missing WebKit2GTK or pywebview fails loudly
+with the package names to install. See [docs/desktop.md](desktop.md) for the
+AppImage shape and its known GTK gap (issue #53).
+
+```sh
+uv run pb gui                 # opens the window
+uv run pb gui --self-test     # headless: boot the server, probe /healthz, exit 0/1
+```
+
+A second instance reads the single-instance lock in
+`~/.cache/portfolio_balancer/gui.lock`, prints the running instance's URL,
+and exits `0` — it never double-binds. A lock left by a crashed instance is
+taken over on the next launch.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The window opened and closed cleanly — or an instance was already running (its URL is printed). |
+| `1` | No display (`--self-test` is the headless path), pywebview/WebKit2GTK missing, the window failed to open, or (with `--self-test`) the `/healthz` probe failed. |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

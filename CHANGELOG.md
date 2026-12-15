@@ -42,6 +42,13 @@ summary.
   opts out), and `.gitea/workflows/appimage.yml` builds and self-tests on
   `v*` tags. Adds `python -m portfolio_balancer` (the AppImage entrypoint
   form; behaves exactly like `pb`).
+- **Desktop docs (M16)** — `docs/desktop.md`: install, WebKit2GTK
+  prerequisite, first-run flow, single-instance behavior, the no-auto-update
+  caveat, the honest statement that alerting lives on the homelab cron, and
+  the audited state-isolation table (all app state is per-machine under
+  `~/.cache/portfolio_balancer/`; nothing shared with the cron, nothing
+  synced). `docs/cli.md` gains a `pb gui` section; the README milestone table
+  covers M13–M16.
 
 ## 0.3.0 — local web UI (`pb serve`)
 

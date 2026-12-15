@@ -36,6 +36,10 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M11 | Alerts + History pages: dry-run alert verdicts + last-20 runs | ✅ done |
 | M12 | Homelab serve + docs: localhost bind, SSH tunnel, web-ui docs | 🟡 `pb serve` CLI + docs landed; homelab tunnel verification pending |
 | Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
+| M13 | `pb gui`: pywebview desktop shell, single-instance lock, `--self-test` | ✅ done (dev-machine window verified) |
+| M14 | First-run setup page: form → validated `portfolio.yaml` → dashboard | ✅ done |
+| M15 | AppImage build: recipe, CI self-test, release artifact | 🟡 build + headless self-test verified; the window is blocked on bundling PyGObject (#53) |
+| M16 | Dogfood + `docs/desktop.md` | 🟡 docs landed; the week-long AppImage dogfood run is pending #53 |
 
 **Web UI:** `pb serve` runs a local web view (dashboard, plan, paycheck,
 alerts, history) over the same engine — no auth, localhost-only by default.
@@ -43,6 +47,13 @@ Pages are read-only except two explicit actions: **Record paycheck** (writes
 the `income:` and `cash:` lines) and **Buy from cash** on the Plan page
 (preview, then confirm to add shares and deduct cash). See
 [docs/web-ui.md](docs/web-ui.md).
+
+**Desktop app:** `pb gui` (and the v4 AppImage, see
+[docs/desktop.md](docs/desktop.md)) wrap that same web view in a native
+window via pywebview, with a first-run setup page for machines with no
+config. The AppImage bundles the whole engine; its headless `--self-test`
+path is the CI verification, and its window is pending the PyGObject-bundling
+fix (#53).
 
 ## Installation
 
