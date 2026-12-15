@@ -81,6 +81,14 @@ def test_lock_fresh_acquire_writes_pid_and_url(tmp_path):
     assert lock.read_text(encoding="utf-8") == f"{os.getpid()} http://127.0.0.1:3333"
 
 
+def test_lock_acquire_leaves_no_temp_files(tmp_path):
+    # The lock is published via temp-file + atomic link (issue #49): a reader
+    # never sees partial content, and no scratch files survive the acquire.
+    lock = tmp_path / "gui.lock"
+    assert gui._acquire_lock(lock, "http://127.0.0.1:3333") is None
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["gui.lock"]
+
+
 def test_self_test_boots_server_and_probes_healthz(config_path):
     # End-to-end: real uvicorn thread, real /healthz probe, no window.
     assert gui.run_self_test(config_path) == 0

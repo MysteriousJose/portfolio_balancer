@@ -17,6 +17,10 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover — annotation-only, keeps the lazy import
+    import uvicorn
 
 # Single-instance lock lives beside the engine's other per-machine state.
 LOCK_PATH = Path.home() / ".cache" / "portfolio_balancer" / "gui.lock"
@@ -24,7 +28,15 @@ _SERVER_START_TIMEOUT_S = 10.0
 
 
 def _free_loopback_port() -> int:
-    """Ask the OS for a free port on 127.0.0.1, then release it."""
+    """Ask the OS for a free port on 127.0.0.1, then release it.
+
+    There is a TOCTOU window between the release and uvicorn's bind, and the
+    port can be stolen in it. Accepted deliberately (issue #51): the failure
+    degrades cleanly — ``server.started`` stays False and the user gets
+    ``error: local server failed to start`` — never a silent misbind. Do not
+    harden preemptively; if it ever bites, hand uvicorn port 0 and read the
+    bound port back, or retry the bind once.
+    """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
@@ -60,21 +72,32 @@ def _read_lock(path: Path) -> str | None:
 
 
 def _acquire_lock(path: Path, url: str) -> str | None:
-    """Claim *path* for this process; return the live holder's URL or ``None``."""
+    """Claim *path* for this process; return the live holder's URL or ``None``.
+
+    The lock content is written to a temp file and published with ``os.link``
+    (issue #49): a concurrent reader never observes partial content, so it
+    can't mistake a mid-write lock for a corrupt one and unlink a *live* lock.
+    ``os.link`` — not ``os.replace`` — because link fails atomically when the
+    lock path already exists, preserving the never-double-bind guarantee;
+    replace would silently clobber a racer's live lock.
+    """
     existing = _read_lock(path)
     if existing is not None:
         return existing
     path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
     try:
-        with path.open("x", encoding="utf-8") as handle:
-            handle.write(f"{os.getpid()} {url}")
+        tmp.write_text(f"{os.getpid()} {url}", encoding="utf-8")
+        os.link(tmp, path)  # atomic claim; FileExistsError if a racer won
         return None
     except FileExistsError:
         # A racer beat us to the lock; report whoever holds it now.
         return _read_lock(path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
-def _start_server(app, port: int) -> tuple[object, threading.Thread]:
+def _start_server(app, port: int) -> tuple[uvicorn.Server, threading.Thread]:
     """Run *app* on 127.0.0.1:*port* in a daemon thread; return (server, thread)."""
     import uvicorn
 

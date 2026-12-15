@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -661,6 +662,14 @@ def _config_diff(
     return None
 
 
+# Serializes the cache read-modify-write (update_cache) across requests: with
+# `_load_page` running in the threadpool, two concurrent requests could
+# otherwise interleave load_cache -> write_text and lose an update (issue #41).
+# In-process only; a second writer *process* would need fcntl file locks, which
+# the backlog keeps pinned until that actually shows up.
+_CACHE_WRITE_LOCK = threading.Lock()
+
+
 def _load_page(seams: WebSeams) -> tuple[PageData | None, Exception | None]:
     """Run the contract's per-request flow.
 
@@ -681,7 +690,8 @@ def _load_page(seams: WebSeams) -> tuple[PageData | None, Exception | None]:
     fresh, _failures = seams.fetch_prices(tickers)
     if fresh:
         try:
-            update_cache(fresh, seams.cache_path, as_of=timestamp)
+            with _CACHE_WRITE_LOCK:
+                update_cache(fresh, seams.cache_path, as_of=timestamp)
         except CacheError as exc:
             print(f"warning: {exc}", file=sys.stderr)
     cache = load_cache(seams.cache_path)
