@@ -37,7 +37,8 @@ summary.
   Python 3.12 + engine + web app + pywebview). The headless `--self-test`
   path is verified green inside the artifact; opening the window needs GTK
   bindings the recipe cannot bundle (PyGObject has no manylinux wheels) —
-  tracked in issue #53 and documented honestly in `docs/release.md`.
+  resolved by the container-built PyGObject bundle below (issue #53),
+  documented in `docs/release.md`.
   `scripts/release.sh` attaches the AppImage to releases (`--skip-appimage`
   opts out), and `.gitea/workflows/appimage.yml` builds and self-tests on
   `v*` tags. Adds `python -m portfolio_balancer` (the AppImage entrypoint
@@ -54,6 +55,40 @@ summary.
   tagged releases; the README status line reflects v4; `docs/desktop.md`
   links the public releases page; `docs/release.md` and `docs/development.md`
   note the dual CI (the pytest suite remains local-only).
+- **Bundled PyGObject window bindings (issue #53)** —
+  `scripts/build-pygobject.sh` builds PyGObject 3.44.2 against the bundled
+  Python 3.12 inside a `manylinux_2_28` container (pinned: the newest series
+  that builds against that image's glib) into
+  `packaging/appimage/pygobject/` (gitignored, ~3MB), which
+  `scripts/build-appimage.sh` bundles via python-appimage's `--extra-data`;
+  the entrypoint puts it on `PYTHONPATH` beside a bundled `libffi.so.6` (the
+  one dependency modern distros no longer ship). glib, girepository, Gtk,
+  WebKit2 and the typelibs resolve from the system. Both tag workflows build
+  the bindings before the AppImage; without them the build warns and yields a
+  headless-only artifact.
+- **Packaging hardening (M15)** — `python-appimage` is pinned to `1.4.7` in
+  `scripts/build-appimage.sh` with a version-naming failure message (#56);
+  the script gains `--no-build` so `scripts/release.sh` reuses the wheel it
+  just built instead of rebuilding it twice (#55); desktop-menu integration
+  verified and documented in `docs/desktop.md` (#54) — the bundled `.desktop`
+  passes `desktop-file-validate`, and appimaged/AppImageLauncher rewrite
+  `Exec=` to the AppImage path.
+
+### Fixed
+
+- **`pb gui` single-instance lock** — the lock content is published via a
+  temp file + atomic `os.link`, so a concurrent reader never observes partial
+  content and cannot unlink a *live* lock (#49).
+- **Web price cache** — the `update_cache` read-modify-write is serialized
+  with a module-level `threading.Lock`, so concurrent threadpool requests
+  cannot interleave `load_cache` -> `write_text` and lose an update (#41).
+- **`pb gui` typing** — `_start_server` is annotated with the real
+  `uvicorn.Server` type via a `TYPE_CHECKING` import, keeping the lazy-import
+  discipline (#50).
+- **`pb gui` exit semantics** — exit `0` on the "already running" path is
+  documented as deliberate, with the recommended script-side distinction
+  (#52); the free-port TOCTOU is documented as an accepted, loudly-failing
+  risk (#51).
 
 ## 0.3.0 — local web UI (`pb serve`)
 

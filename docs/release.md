@@ -42,6 +42,8 @@ artifacts.
 2. **Build** — `rm -rf dist && uv build` → `dist/portfolio_balancer-<version>.whl`
    and `.tar.gz`, plus `dist/PortfolioBalancer-<version>-x86_64.AppImage`
    (skip with `--skip-appimage`; see [AppImage artifact](#appimage-artifact-v4)).
+   The AppImage step reuses the wheel just built (`--no-build`, issue #55) and
+   the `python-appimage` tool is version-pinned (issue #56).
 3. **Tag + Gitea release** — annotated tag at `HEAD`, pushed to `origin`; the
    Gitea release is created via the REST API and all artifacts uploaded.
 4. **GitHub release** — the tag is pushed to the `github` remote directly (the
@@ -87,15 +89,22 @@ and pywebview are bundled. Double-clicking it runs `pb gui` (the v3 UI in a
 native window); `PortfolioBalancer.AppImage --self-test` boots the server
 headlessly and probes `/healthz` — the CI verification path, no display needed.
 
-### The GTK caveat (honest status)
+### Window bindings: bundled PyGObject (issue #53)
 
 pywebview's Linux window uses the system WebKit2GTK via GTK, which needs
-PyGObject (`gi`) importable by the **bundled** Python. PyGObject is a C
-extension with no manylinux wheels, so the recipe cannot bundle it: in the
-current artifact the headless `--self-test` path is fully verified, and opening
-the window fails loudly with pywebview's platform error plus a pointer to this
-note. Bundling a manylinux-built PyGObject (or a Qt fallback) is the tracked
-path to a double-clickable window — **issue #53**.
+PyGObject (`gi`) importable by the **bundled** Python — a C extension with no
+manylinux wheels, so it cannot ride in `requirements.txt`. `scripts/build-
+pygobject.sh` builds PyGObject 3.44.2 against the bundled Python 3.12 inside a
+`manylinux_2_28` container (pinned: the newest series that builds against that
+image's glib) into `packaging/appimage/pygobject/`, and `scripts/build-
+appimage.sh` bundles it via the tool's `--extra-data`; the entrypoint puts it
+on `PYTHONPATH` alongside a bundled `libffi.so.6`. The window then uses the
+system's glib/girepository/Gtk/WebKit2 + typelibs.
+
+Without that directory the build prints a warning and yields a headless-only
+artifact (`--self-test` green, window fails loudly). Both tag workflows run
+`scripts/build-pygobject.sh` before the AppImage build, so tagged releases are
+window-capable; local builds need docker once to produce the bundle.
 
 ### CI
 

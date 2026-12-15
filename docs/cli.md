@@ -438,7 +438,7 @@ in-process on `127.0.0.1`, and shuts the server down cleanly when the window
 closes. Needs a desktop session and the desktop extra
 (`uv sync --group desktop`); missing WebKit2GTK or pywebview fails loudly
 with the package names to install. See [docs/desktop.md](desktop.md) for the
-AppImage shape and its known GTK gap (issue #53).
+AppImage shape and its bundled GTK bindings (issue #53).
 
 ```sh
 uv run pb gui                 # opens the window
