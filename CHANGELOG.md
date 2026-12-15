@@ -4,7 +4,7 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
-## Unreleased
+## 0.3.0 — local web UI (`pb serve`)
 
 ### Added
 
