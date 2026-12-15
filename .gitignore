@@ -21,5 +21,10 @@ portfolio.yaml
 scripts/release.env
 .env
 
+# PyGObject bindings built by scripts/build-pygobject.sh for the AppImage
+# (issue #53): ~3MB of machine-built C extensions, rebuilt on demand, not
+# committed.
+packaging/appimage/pygobject/
+
 # Backup of the live config written by record.py before each edit
 *.bak

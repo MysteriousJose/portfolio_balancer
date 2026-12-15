@@ -16,10 +16,12 @@
 # fetched an untested version during M15 whose output parser broke on a
 # spaced desktop Name. Bump deliberately, with a verified build.
 #
-# Caveat: PyGObject — pywebview's GTK platform bindings — is a C extension
-# with no manylinux wheels, so the AppImage cannot bundle it. The window
-# needs a `gi` importable by the bundled runtime; `--self-test` works fully
-# headless without it. See docs/release.md for the honest status.
+# Caveat resolved (issue #53): PyGObject — pywebview's GTK platform bindings —
+# is a C extension with no manylinux wheels, so it cannot ride in
+# requirements.txt. scripts/build-pygobject.sh builds it for the bundled
+# Python in a manylinux container; when packaging/appimage/pygobject/ exists
+# it is bundled below via --extra-data and the window can open. Without it the
+# build still succeeds but only the headless --self-test path works.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -87,8 +89,19 @@ else
 fi
 
 echo "==> building AppImage (python ${PYVER}, manylinux x86_64, ${TOOL_PIN})"
+EXTRA_DATA=()
+if [[ -d packaging/appimage/pygobject ]]; then
+  EXTRA_DATA=(-x packaging/appimage/pygobject)
+  echo "==> window bindings: bundling packaging/appimage/pygobject (issue #53)"
+else
+  echo "warning: packaging/appimage/pygobject not found — building WITHOUT the" >&2
+  echo "         PyGObject window bindings: --self-test works, the window does" >&2
+  echo "         not. Run scripts/build-pygobject.sh, then rebuild (#53)." >&2
+fi
+# Note: appdir goes before -x — python-appimage's --extra-data is nargs='+'
+# and would otherwise swallow the trailing positional.
 if ! uv run --with "${TOOL_PIN}" --with "${WHEEL}" -- \
-  python-appimage build app -p "${PYVER}" packaging/appimage; then
+  python-appimage build app -p "${PYVER}" packaging/appimage "${EXTRA_DATA[@]}"; then
   echo "error: python-appimage build failed (${TOOL_PIN}). If this is tool"
   echo "drift, fix forward and bump the pin deliberately (issue #56)." >&2
   exit 1
