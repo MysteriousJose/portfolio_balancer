@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
                   VERSION="$1"; shift ;;
   esac
 done
-[[ -n "$VERSION" ]] || { sed -n '2,12p' "$0"; exit 1; }
+[[ -n "$VERSION" ]] || { sed -n '2,13p' "$0"; exit 1; }
 VERSION="${VERSION#v}"
 TAG="v$VERSION"
 [[ "$TITLE" == "" ]] && TITLE="$TAG"
