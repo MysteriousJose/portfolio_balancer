@@ -99,9 +99,12 @@ path to a double-clickable window — **issue #53**.
 
 ### CI
 
-`.gitea/workflows/appimage.yml` builds on every `v*` tag and runs the
-self-test under xvfb in a headless container. It runs when a Gitea Actions
-runner is registered for the instance; the labels match GitHub's.
+`.gitea/workflows/appimage.yml` and its GitHub mirror
+`.github/workflows/appimage.yml` build on every `v*` tag and run the
+self-test under xvfb in a headless container. `scripts/release.sh` pushes the
+tag to both remotes, so both platforms verify the same artifact. The Gitea job
+runs when a Gitea Actions runner is registered for the instance; the labels
+match GitHub's.
 
 ## Manual equivalent
 

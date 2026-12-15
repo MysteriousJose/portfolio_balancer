@@ -49,6 +49,11 @@ summary.
   `~/.cache/portfolio_balancer/`; nothing shared with the cron, nothing
   synced). `docs/cli.md` gains a `pb gui` section; the README milestone table
   covers M13–M16.
+- **CI + docs sync** — the AppImage build + self-test workflow is mirrored to
+  GitHub Actions (`.github/workflows/appimage.yml`), so both platforms verify
+  tagged releases; the README status line reflects v4; `docs/desktop.md`
+  links the public releases page; `docs/release.md` and `docs/development.md`
+  note the dual CI (the pytest suite remains local-only).
 
 ## 0.3.0 — local web UI (`pb serve`)
 

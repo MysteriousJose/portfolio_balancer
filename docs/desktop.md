@@ -12,8 +12,9 @@ tray notifications, in-app cron), see [v4PLAN.md](../v4PLAN.md).
 ## Install
 
 Download `PortfolioBalancer-<version>-x86_64.AppImage` from the
-[Gitea releases](../README.md) (or the GitHub mirror), make it executable,
-and run it:
+[releases page](https://github.com/MysteriousJose/portfolio_balancer/releases)
+(the public mirror; releases are published to Gitea and GitHub together by
+`scripts/release.sh`), make it executable, and run it:
 
 ```sh
 chmod +x PortfolioBalancer-*-x86_64.AppImage

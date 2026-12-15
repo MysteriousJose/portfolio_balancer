@@ -7,7 +7,8 @@ file you update after each trade.
 
 ## Status
 
-**Early development, v2 feature-complete.** `pb check` loads and validates your
+**Early development — v1–v2 CLI complete, v3 web UI landed, v4 desktop app
+in progress** (see the milestone table below). `pb check` loads and validates your
 `portfolio.yaml`, fetches live prices via yfinance (with a local JSON cache that keeps the
 command working through network hiccups), and prints your targets, a price table, and the
 per-asset drift report. `pb plan` resolves your contribution and prints two-line guidance:
