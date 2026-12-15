@@ -259,14 +259,21 @@ def test_stale_badge_when_cached_prices_are_old(config_path, state_paths, tmp_pa
 
 
 @pytest.mark.parametrize("broken", ["missing", "invalid-yaml"])
-def test_broken_config_renders_error_page(tmp_path, state_paths, broken):
+def test_broken_config_response(tmp_path, state_paths, broken):
     if broken == "missing":
         config_path = tmp_path / "does-not-exist.yaml"
     else:
         config_path = tmp_path / "portfolio.yaml"
         config_path.write_text("portfolio: {targets: [unclosed\n", encoding="utf-8")
     client = _make_client(config_path, state_paths)
-    response = client.get("/")
+    # follow_redirects=False: the missing-config case is a redirect we inspect.
+    response = client.get("/", follow_redirects=False)
+    if broken == "missing":
+        # v4 (M14): a missing config is the first-run case, not an error —
+        # the dashboard redirects to the setup page instead.
+        assert response.status_code == 307
+        assert response.headers["location"] == "/setup"
+        return
     assert response.status_code == 500
     assert response.text  # error page rendered, not an empty body
 
@@ -505,7 +512,7 @@ def test_dashboard_no_breach_when_weights_match_targets(tmp_path, state_paths):
         ("invalid-yaml", "is not valid YAML"),
     ],
 )
-def test_error_page_shows_config_error_message(
+def test_config_error_page_shows_message(
     tmp_path, state_paths, broken, expected_message
 ):
     if broken == "missing":
@@ -514,7 +521,13 @@ def test_error_page_shows_config_error_message(
         config_path = tmp_path / "portfolio.yaml"
         config_path.write_text("portfolio: {targets: [unclosed\n", encoding="utf-8")
     client = _make_client(config_path, state_paths)
-    response = client.get("/")
+    # follow_redirects=False: the missing-config case is a redirect we inspect.
+    response = client.get("/", follow_redirects=False)
+    if broken == "missing":
+        # v4 (M14): missing config goes to first-run setup, not the error page.
+        assert response.status_code == 307
+        assert response.headers["location"] == "/setup"
+        return
     assert response.status_code == 500
     assert expected_message in response.text
 

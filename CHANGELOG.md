@@ -24,6 +24,13 @@ summary.
 - **`desktop` dependency group** in `pyproject.toml` (`pywebview>=5`); the
   base install stays light, and the CLI imports the gui lazily so `pb` works
   without the extra.
+- **First-run setup (M14)** — with no `portfolio.yaml`, the dashboard
+  redirects to a setup page (`/setup`): a form for assets (targets), drift
+  threshold, and contribution default writes a validated config through
+  `config.py`'s own loader, verifies the write by reading it back and diffing,
+  and reloads into the dashboard. The written file is accepted by `pb check`
+  by construction; a rejected write never survives on disk. An existing config
+  makes `/setup` redirect home.
 
 ## 0.3.0 — local web UI (`pb serve`)
 

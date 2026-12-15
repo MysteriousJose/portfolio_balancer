@@ -10,14 +10,17 @@ never written here.
 from __future__ import annotations
 
 import math
+import os
 import sys
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import parse_qsl
 
+import yaml
 from fastapi import FastAPI, Request
+from fastapi.responses import RedirectResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.templating import Jinja2Templates
 
@@ -103,6 +106,10 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
 
     @app.get("/")
     def dashboard(request: Request):
+        if not seams.config_path.exists():
+            # First run (v4, M14): there is no config to show yet — send the
+            # user to the setup page instead of a "config not found" error.
+            return RedirectResponse("/setup", status_code=307)
         data, error = _load_page(seams)
         if error is not None:
             return _error_response(seams, request, error)
@@ -486,6 +493,172 @@ def register_routes(app: FastAPI, seams: WebSeams) -> None:
         context = _base_context(seams, data, active="history")
         context.update(rows=rows, empty=not entries)
         return seams.templates.TemplateResponse(request, "history.html", context)
+
+    @app.get("/setup")
+    def setup_page(request: Request):
+        """First-run setup form (v4, M14); only meaningful with no config."""
+        if seams.config_path.exists():
+            return RedirectResponse("/", status_code=303)
+        return seams.templates.TemplateResponse(
+            request,
+            "setup.html",
+            {"active": None, "now_dt": seams.now(), "form_error": None, "values": {}},
+        )
+
+    @app.post("/setup")
+    async def setup_post(request: Request):
+        """Validate the form, write portfolio.yaml, and reload into the dashboard.
+
+        This is the only config write the app makes besides its own state
+        (v4PLAN.md). The written file is validated by config.py's own loader
+        and verified by reading it back, so the CLI accepts it by construction.
+        """
+        if seams.config_path.exists():
+            return RedirectResponse("/", status_code=303)
+        form = _parse_form(await request.body())
+        context = {
+            "active": None,
+            "now_dt": seams.now(),
+            "form_error": None,
+            "values": form,
+        }
+        section, form_error = _build_setup_section(form)
+        if form_error is None:
+            error = _write_setup_config(seams, section)
+            if error is not None:
+                form_error = str(error)
+        if form_error is not None:
+            context["form_error"] = form_error
+            return seams.templates.TemplateResponse(request, "setup.html", context)
+        return RedirectResponse("/", status_code=303)
+
+
+def _build_setup_section(
+    form: dict[str, str],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Parse the setup form into a ``portfolio:`` section, or an error message.
+
+    Structural parsing only (line shape, numbers, duplicates). Semantic rules
+    — weight sum, contribution exclusivity, signs — belong to config.py, which
+    is the final arbiter via ``load_config`` on the written file; this
+    function must never become a second, drifting validator.
+    """
+    assets_text = (form.get("assets") or "").strip()
+    targets: dict[str, float] = {}
+    for line in assets_text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) != 2:
+            return None, (
+                f"Asset line '{line}' must be 'TICKER WEIGHT', e.g. 'VTI 70'"
+            )
+        ticker, weight_text = parts[0].upper(), parts[1]
+        try:
+            weight = float(weight_text)
+        except ValueError:
+            return None, f"Weight '{weight_text}' for {ticker} is not a number"
+        if ticker in targets:
+            return None, f"Duplicate asset '{ticker}'"
+        targets[ticker] = weight
+    if not targets:
+        return None, "List at least one asset, e.g. 'VTI 70'"
+
+    section: dict[str, Any] = {"targets": targets}
+    threshold_text = (form.get("threshold") or "").strip()
+    if threshold_text:
+        try:
+            section["drift_threshold_points"] = float(threshold_text)
+        except ValueError:
+            return None, f"Threshold '{threshold_text}' is not a number"
+
+    # Contribution models: at most one of (fixed amount) and (percent +
+    # income). Whatever combination the form yields, config.py's
+    # _validate_contribution is what rejects a bad one.
+    for key, label in (
+        ("contribution_amount", "contribution"),
+        ("percent_of_income", "percent_of_income"),
+        ("income", "income"),
+    ):
+        raw = (form.get(key) or "").strip()
+        if not raw:
+            continue
+        try:
+            section[label] = float(raw)
+        except ValueError:
+            return None, f"{label} '{raw}' is not a number"
+    return section, None
+
+
+def _write_setup_config(
+    seams: WebSeams, section: dict[str, Any]
+) -> Exception | None:
+    """Validate, write, and round-trip-verify the first-run config.
+
+    Returns ``None`` on success, or the error to show on the setup form.
+    The candidate YAML is validated in a temp file beside the target with
+    config.py's ``load_config`` (the CLI's own loader), moved into place
+    with ``os.replace`` only after it passes, then read back and diffed
+    against the validated values before success is declared — the user is
+    never left with a config the CLI would reject.
+    """
+    text = yaml.safe_dump({"portfolio": section}, sort_keys=False)
+    temp_path = seams.config_path.with_name(f".{seams.config_path.name}.setup.tmp")
+    replaced = False
+    try:
+        temp_path.write_text(text, encoding="utf-8")
+        try:
+            candidate = load_config(temp_path)
+        except ConfigError as exc:
+            # The validator quotes the file it read; relabel the temp path so
+            # the user sees the config they are about to get, not a temp file.
+            return ConfigError(
+                str(exc).replace(str(temp_path), str(seams.config_path))
+            )
+        os.replace(temp_path, seams.config_path)
+        replaced = True
+        written = load_config(seams.config_path)
+    except (ConfigError, OSError) as exc:
+        # Never leave a rejected config behind: if the replace landed but the
+        # read-back failed, remove the file rather than hand the user (and
+        # the CLI) something invalid.
+        if replaced:
+            seams.config_path.unlink(missing_ok=True)
+        return exc
+    finally:
+        temp_path.unlink(missing_ok=True)  # no-op after a successful replace
+    mismatch = _config_diff(candidate, written)
+    if mismatch is not None:
+        # The file is loader-valid but not what the user entered — a bug in
+        # the dump path, so remove it and let the user retry, never declare
+        # success over it.
+        seams.config_path.unlink(missing_ok=True)
+        return ConfigError(
+            f"setup write failed round-trip verification: {mismatch}"
+        )
+    return None
+
+
+def _config_diff(
+    intended: PortfolioConfig, written: PortfolioConfig
+) -> str | None:
+    """Compare the validated candidate against the read-back file.
+
+    Both went through the same loader, so a difference can only mean the
+    YAML dump/load cycle is not value-preserving for these inputs — which
+    must never be declared a success.
+    """
+    if intended.targets != written.targets:
+        return f"targets {intended.targets!r} != {written.targets!r}"
+    if (
+        intended.drift_threshold_points != written.drift_threshold_points
+        or intended.contribution != written.contribution
+        or intended.positions != written.positions
+        or intended.cash != written.cash
+    ):
+        return f"{intended!r} != {written!r}"
+    return None
 
 
 def _load_page(seams: WebSeams) -> tuple[PageData | None, Exception | None]:
