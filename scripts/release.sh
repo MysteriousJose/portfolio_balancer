@@ -98,7 +98,9 @@ elif [[ "$DRY" == 1 ]]; then
   echo "==> dry run: would build dist/PortfolioBalancer-${VERSION}-x86_64.AppImage"
 else
   echo "==> building AppImage"
-  scripts/build-appimage.sh
+  # --no-build (issue #55): the wheel above is the one to ship; the AppImage
+  # script would otherwise wipe dist/ and rebuild an identical wheel.
+  scripts/build-appimage.sh --no-build
 fi
 
 # --- notes ------------------------------------------------------------------

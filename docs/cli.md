@@ -447,7 +447,10 @@ uv run pb gui --self-test     # headless: boot the server, probe /healthz, exit 
 
 A second instance reads the single-instance lock in
 `~/.cache/portfolio_balancer/gui.lock`, prints the running instance's URL,
-and exits `0` — it never double-binds. A lock left by a crashed instance is
+and exits `0` — it never double-binds. Exit `0` there is a deliberate
+decision (issue #52): finding a running instance is not an error, so scripts
+that need to tell the cases apart should match the `already running` line
+rather than rely on a distinct exit code. A lock left by a crashed instance is
 taken over on the next launch.
 
 ### Exit codes
