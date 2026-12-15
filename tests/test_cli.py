@@ -17,6 +17,23 @@ from portfolio_balancer.record import PortfolioEditError
 from portfolio_balancer.state import update_cache
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_python_m_portfolio_balancer_matches_console_script(capsys):
+    # The AppImage entrypoint runs the CLI via `python -m portfolio_balancer`
+    # (the recipe's local+ bundling installs no console scripts), so the
+    # module form must behave like `pb`.
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-m", "portfolio_balancer", "--help"],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0
+    assert "usage: pb" in result.stdout
+    assert "gui" in result.stdout
 # The shipped example config (10 VTI / 20 VXUS) breaches the 3-point drift
 # threshold at the stubbed breach prices used below, mirroring the old
 # repo-tracked portfolio.yaml (which is now gitignored user config).

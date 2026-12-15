@@ -31,6 +31,17 @@ summary.
   and reloads into the dashboard. The written file is accepted by `pb check`
   by construction; a rejected write never survives on disk. An existing config
   makes `/setup` redirect home.
+- **AppImage build (M15)** — `scripts/build-appimage.sh` produces
+  `dist/PortfolioBalancer-<version>-x86_64.AppImage` from the
+  `packaging/appimage/` recipe (niess/python-appimage; manylinux wheels inside:
+  Python 3.12 + engine + web app + pywebview). The headless `--self-test`
+  path is verified green inside the artifact; opening the window needs GTK
+  bindings the recipe cannot bundle (PyGObject has no manylinux wheels) —
+  tracked in issue #53 and documented honestly in `docs/release.md`.
+  `scripts/release.sh` attaches the AppImage to releases (`--skip-appimage`
+  opts out), and `.gitea/workflows/appimage.yml` builds and self-tests on
+  `v*` tags. Adds `python -m portfolio_balancer` (the AppImage entrypoint
+  form; behaves exactly like `pb`).
 
 ## 0.3.0 — local web UI (`pb serve`)
 

@@ -162,7 +162,9 @@ def run_gui(config_path: Path, *, lock_path: Path = LOCK_PATH) -> int:
         except Exception as exc:  # e.g. WebKit2GTK missing on minimal distros
             print(f"error: could not open the window: {exc}", file=sys.stderr)
             print(
-                "hint: install WebKit2GTK (libwebkit2gtk-4.1 or gir1.2-webkit)",
+                "hint: install WebKit2GTK (libwebkit2gtk-4.1 or gir1.2-webkit). "
+                "Inside the AppImage the bundled runtime also needs the GTK "
+                "bindings (PyGObject) — see docs/release.md (issue #53).",
                 file=sys.stderr,
             )
             return 1

@@ -40,9 +40,10 @@ artifacts.
 1. **Validate** — the tag must not exist locally or on Gitea; the `pyproject.toml`
    version must match the argument (unless `--bump`).
 2. **Build** — `rm -rf dist && uv build` → `dist/portfolio_balancer-<version>.whl`
-   and `.tar.gz`.
+   and `.tar.gz`, plus `dist/PortfolioBalancer-<version>-x86_64.AppImage`
+   (skip with `--skip-appimage`; see [AppImage artifact](#appimage-artifact-v4)).
 3. **Tag + Gitea release** — annotated tag at `HEAD`, pushed to `origin`; the
-   Gitea release is created via the REST API and both artifacts uploaded.
+   Gitea release is created via the REST API and all artifacts uploaded.
 4. **GitHub release** — the tag is pushed to the `github` remote directly (the
    mirror would eventually sync it too, but pushing avoids the race), then
    `gh release create` attaches the same artifacts with the same title and body.
@@ -51,6 +52,9 @@ artifacts.
 
 - `uv` on PATH (builds artifacts), `git`, `gh` authenticated against github.com
   (creates the GitHub release).
+- For the AppImage (unless `--skip-appimage`): network access —
+  `python-appimage` downloads a manylinux Python runtime, `appimagetool`, and
+  `patchelf` on first use (cached afterwards; Docker is no longer required).
 - A Gitea API token. The script reads it from
   `~/.pi/agent/mcp.json` (`mcpServers.gitea.env.GITEA_ACCESS_TOKEN`); set
   `$GITEA_TOKEN` to override.
@@ -67,6 +71,37 @@ artifacts.
   generation) with no writes.
 - The script tags `HEAD` — if your working branch has moved past what you want
   to ship, checkout or merge first.
+
+## AppImage artifact (v4)
+
+Every release also ships `dist/PortfolioBalancer-<version>-x86_64.AppImage`,
+built by `scripts/build-appimage.sh` from the recipe in `packaging/appimage/`
+(niess/python-appimage: recipe-based, manylinux wheels inside) and attached to
+the Gitea and GitHub releases alongside the wheel and sdist. `--skip-appimage`
+opts out; `--dry-run` reports the build without running it.
+
+### What it is
+
+A self-contained x86_64 Linux AppImage: Python 3.12, the engine, the web app,
+and pywebview are bundled. Double-clicking it runs `pb gui` (the v3 UI in a
+native window); `PortfolioBalancer.AppImage --self-test` boots the server
+headlessly and probes `/healthz` — the CI verification path, no display needed.
+
+### The GTK caveat (honest status)
+
+pywebview's Linux window uses the system WebKit2GTK via GTK, which needs
+PyGObject (`gi`) importable by the **bundled** Python. PyGObject is a C
+extension with no manylinux wheels, so the recipe cannot bundle it: in the
+current artifact the headless `--self-test` path is fully verified, and opening
+the window fails loudly with pywebview's platform error plus a pointer to this
+note. Bundling a manylinux-built PyGObject (or a Qt fallback) is the tracked
+path to a double-clickable window — **issue #53**.
+
+### CI
+
+`.gitea/workflows/appimage.yml` builds on every `v*` tag and runs the
+self-test under xvfb in a headless container. It runs when a Gitea Actions
+runner is registered for the instance; the labels match GitHub's.
 
 ## Manual equivalent
 
