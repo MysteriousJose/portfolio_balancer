@@ -20,7 +20,7 @@
 # 22:30 UTC watchdog: ping ntfy when the nightly job has been silent for
 # 3+ days (cron swallows failures, so a dead nightly job is otherwise
 # silent). The ';' before the watchdog is deliberate: a failed `git pull`
-# (broken deploy key, network) must NOT skip the watchdog — it reads the
+# (network, remote unavailable) must NOT skip the watchdog — it reads the
 # local history file and works against the last-good checkout, which is
 # exactly the scenario it exists to catch. nightly-alert.sh hardcodes
 # `pb alert`, so this line invokes pb directly. The uv path assumes

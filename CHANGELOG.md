@@ -4,6 +4,99 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
+## Unreleased
+
+### Added
+
+- **`pb serve`** — a read-only local web view over the same engine the CLI
+  uses (same config parser, price cache, drift math, rebalance planner, and
+  alert-state verdicts; no new math). `--host` defaults to `127.0.0.1` and
+  `--port` to `8377`; before the server starts, `pb serve` trial-binds the
+  address and, if it is taken, prints
+  `error: cannot serve on <host>:<port> — address already in use` and exits
+  `1`. There is no authentication — localhost-only binding is the security
+  model, and overriding `--host` exposes the UI to the network at your own
+  risk.
+- Five pages: **Dashboard** (`/` — total portfolio value, per-asset weights
+  vs targets, signed drift, breach markers, and a STALE badge when any price
+  came from the cache), **Plan** (`/plan` — the same two-line contribution
+  guidance `pb plan` prints), **Paycheck** (`/paycheck`), **Alerts** (`/alerts`
+  — per-asset alert-state records and the live `should_alert` verdict with its
+  reason, the `pb alert --dry-run` story), and **History** (`/history` — the
+  last 20 runs, newest first, with BREACH markers).
+- An htmx paycheck form (`POST /plan/paycheck`) that recomputes the plan
+  against the entered income and renders the result in the page — nothing is
+  persisted, no trading, no notifications.
+- Two more paycheck forms: **Plan this contribution** (`POST
+  /plan/contribution`) deploys an exact dollar amount you type, bypassing the
+  configured `contribution` / `percent_of_income` model (nothing persisted),
+  and **Record paycheck** (`POST /paycheck/record`) writes the entered amount
+  into `portfolio.yaml` — it rewrites the `income:` line and adds the amount
+  to the `cash:` line (the same two edits `pb paycheck` offers at its
+  prompt) — then plans the result. A config with no `income:` or `cash:` line
+  gets a warning next to the plan rather than a failed request.
+- A **Buy from cash** form on the Plan page: pick a target ticker and a dollar
+  amount, `POST /plan/buy` previews the purchase (shares at the resolved
+  price, cash before → after, and a warning when the amount exceeds the cash
+  on file), and `POST /plan/buy/confirm` records it through `record.py`'s line
+  editor — shares added to the ticker's position line, dollars deducted from
+  `cash:` — then re-renders the plan from the new position. Comments and
+  layout in `portfolio.yaml` survive; a purchase that would drive cash
+  negative is rejected with the editor's message and writes nothing. Both
+  writes are atomic with a rolling `portfolio.yaml.bak` — see *Changed* below.
+- The invariant the whole UI is built on: refreshing the local price cache
+  with fresh quotes is the only write a *read* request performs — the history
+  file and the alert-state file are never written. `portfolio.yaml` is written
+  only by the two explicit confirm actions above (Record paycheck, Confirm
+  and record); both are unauthenticated, so the localhost-only binding stays
+  the security model.
+
+### Changed
+
+- `pb serve --port` now rejects out-of-range ports (outside 1–65535) with a
+  clean `error: --port must be between 1 and 65535` and exit `1`, instead of
+  an uncaught `OverflowError` traceback from the trial bind (issue #39).
+- The Alerts page no longer shows a "Could not load alert state" error banner
+  when the alert-state file simply doesn't exist yet (no alert has fired on
+  this machine); it shows an info note pointing at `pb alert state-create`.
+  Genuine corruption still shows the error banner (issue #42).
+- The homelab deployment no longer requires a Gitea deploy key: the LXC
+  clones and pulls from the public GitHub mirror over anonymous HTTPS, and
+  `deploy/bootstrap.sh` now defaults `PB_REPO_URL` to that mirror (override
+  only for a private remote); deployment docs updated accordingly
+  (issue #35).
+- `docs/web-ui.md` gains a troubleshooting section for "another device on the
+  LAN cannot reach the server" (issue #43).
+
+### Fixed
+
+- Cash is now excluded from the portfolio total, weights, and drift math
+  (issue #45). Putting money in the `cash:` line no longer inflates the
+  dashboard total or dilutes effective weights away from the target split.
+  `pb check`/`pb plan` report cash as a dollar figure —
+  `Cash: $1,000.00 (excluded from weights)` — and only when cash is
+  non-zero; the dashboard's first card is now **Invested**, with cash shown
+  as its own figure. History entries record `cash` (dollars) instead of
+  `cash_percent`; older entries with `cash_percent` still render.
+- The contribution plan no longer recommends micro-buys when holdings are
+  already at the target split (issue #46). The plan's split path no longer
+  receives cash at all, so parked cash can no longer dilute weights and turn
+  an on-target portfolio into an underweight that prints a dust
+  `$0.05 of VTI`-style buy; an at-target portfolio with cash now gets pure
+  pro-rata guidance and no breach.
+- A rebalance buy worth less than `0.1` shares is no longer printed as its own
+  guidance line. `rebalance.DUST_SHARE_THRESHOLD` (new) marks it dust and
+  `make_plan` folds its dollars into the pro-rata remainder, so a
+  near-on-target portfolio prints one actionable line —
+  `Remaining $400.00: invest pro-rata (VTI $280.00 (~0.8 sh), VXUS $120.00
+  (~1.5 sh))` — instead of a `$0.08 of this paycheck goes to VXUS (~0.0 sh)`
+  line nobody can place. The two lines still sum to the contribution, and the
+  residual drift is measured from the kept buys only, so `targets_restored`
+  keeps reporting what the plan actually executes. A buy with no usable price
+  is never folded (its share count cannot be measured), and the shortfall path
+  — which has no remainder line and sends everything to underweights — does
+  not fold. The CLI and the web Plan/Paycheck pages share this output.
+
 ## 0.2.0 — homelab deployment + watchdog
 
 ### Added

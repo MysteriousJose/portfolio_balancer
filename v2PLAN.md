@@ -28,7 +28,7 @@ each milestone is small, runnable, and testable; review energy goes into the mat
 | `pb alert` exit code | **0 on any successful run**, breach or not — alerting is its job. (Unlike `check`/`plan`, which exit 3 on breach.) Nonzero only on errors |
 | Schedule | **22:00 UTC fixed, year-round** — after close in both seasons, yfinance daily bars settled, zero DST logic |
 | Runtime | **Persistent Proxmox LXC** (Debian 12 template), single-purpose box. `crontab` entry: `git pull && uv run pb alert` |
-| Repo sync | Homelab pulls from the existing Gitea remote via a **read-only deploy key**, not a personal SSH identity |
+| Repo sync | ~~Homelab pulls from the existing Gitea remote via a **read-only deploy key**, not a personal SSH identity~~ **SUPERSEDED** (issue #35): the repo is mirrored publicly on GitHub; the box clones/pulls over anonymous HTTPS, no credentials on the box (private remote still possible via `PB_REPO_URL`; see docs/deployment.md §1) |
 | Deployment | No deploy tooling: `uv` bootstraps its own Python 3.11+; one setup script for the LXC, then cron does the rest |
 | State path override | `--alert-state PATH` flag on `pb alert` (plus injectable clock) so the full nightly flow is testable against fake state |
 
@@ -105,6 +105,8 @@ It takes plain data in, returns plain decisions out; all I/O stays in `cli.py`.
 ### M8 — Homelab deployment
 - Proxmox LXC (Debian 12): create, install `uv`, clone repo with a **read-only deploy
   key** to Gitea, one smoke run of `pb alert` by hand.
+  *(SUPERSEDED — issue #35: the box clones/pulls from the public GitHub mirror over
+  anonymous HTTPS, no deploy key; see docs/deployment.md §1.)*
 - `crontab`: `22:00 UTC nightly — cd <repo> && git pull && uv run pb alert`
   (cron swallows exit codes; no MAILTO).
 - A checked-in `deploy/` script or documented runbook so the LXC is reproducible from

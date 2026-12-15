@@ -20,3 +20,6 @@ portfolio.yaml
 # Deployment-specific release config (internal hostnames/IPs -- never commit)
 scripts/release.env
 .env
+
+# Backup of the live config written by record.py before each edit
+*.bak

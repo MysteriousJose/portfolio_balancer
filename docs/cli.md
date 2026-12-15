@@ -86,6 +86,12 @@ decision). Two blocks are printed after the price table and drift report:
 2. **Remainder line** — any surplus, invested pro-rata to target weights to
    maintain the split.
 
+A re-balance buy worth less than `0.1` shares (`rebalance.DUST_SHARE_THRESHOLD`)
+is too small to place as an order, so it never gets a line of its own: its dollars
+are folded into the remainder line instead. A near-on-target portfolio therefore
+prints one actionable pro-rata line rather than a `$0.08 of this paycheck goes to
+VXUS (~0.0 sh)` line. The two lines always sum to the contribution.
+
 ```sh
 pb plan
 pb plan --income 1800        # override the income base for percent_of_income
@@ -125,6 +131,15 @@ Edge cases:
 
 - **No drift / on target**: the re-balance line is skipped; the whole contribution
   goes pro-rata (maintaining the split).
+- **Dust-sized restore buy** (under `0.1` shares): folded into the pro-rata line,
+  so only the remainder line prints:
+
+  ```text
+  Remaining $400.00: invest pro-rata (VTI $280.00 (~0.8 sh), VXUS $120.00 (~1.5 sh)) to maintain the split.
+  ```
+
+  A ticker with no usable price is never folded — its share count cannot be
+  measured — and the shortfall case below does not fold at all.
 - **Contribution too small** (shortfall): all of it goes to the underweights
   (pro-rata to their dollar shortfalls), and the residual drift after the
   contribution is printed instead of the restore claim:
@@ -184,6 +199,11 @@ Set income in portfolio.yaml to $2,000.00? [y/N]
   `Cash: $1,000.00 → $3,000.00` prints; with no `cash:` line, cash is left alone.
 - Any other answer, EOF, or Ctrl-C (including non-interactive runs like cron or
   piped stdin) skips the update silently.
+- Both writes go through `record.py`'s atomic writer: temp file in the same
+  directory, fsync, `os.replace`, with a rolling `portfolio.yaml.bak` of the
+  previous contents. The income edit and the cash edit are two separate atomic
+  writes, not one transaction — a crash between them leaves income updated and cash
+  not, which the warnings above report. See [`pb buy`](#pb-buy) for the details.
 - A failed save prints `warning: could not update income in ...` on stderr and
   never changes the exit code — the plan itself already printed. A failed cash
   edit warns the same way (`warning: could not update cash in ...`) and never
@@ -263,6 +283,16 @@ Cash: $1,000.00 → $750.00
 - The edited file is re-validated before it is written. Structures the editor
   cannot handle safely (e.g. inline `positions: {VTI: 6}`) are an explicit error,
   never a silent rewrite.
+- **The write is atomic and leaves a backup.** `record.py` is the only code path
+  that rewrites `portfolio.yaml`, so it writes the new contents to a temp file in
+  the same directory, fsyncs, and `os.replace`s it over the target — a crash mid-write
+  leaves either the old file or the new one, never a truncated config. Before that,
+  the previous contents are copied to `portfolio.yaml.bak` (one rolling generation,
+  permissions matched to the source). Restore with
+  `cp portfolio.yaml.bak portfolio.yaml`. `*.bak` is gitignored.
+
+  Validation runs before any of this, so a rejected edit — cash too low, or a file
+  shape the editor refuses — writes neither the config nor the backup.
 
 ### Exit codes
 
@@ -365,6 +395,41 @@ pb watchdog --dry-run # print exactly what would happen and why; send nothing
 | `1` | Config error. The reason is printed to stderr. |
 | `2` | A due watchdog with no `ntfy_topic` configured, or the ntfy POST failed. |
 
+## `pb serve`
+
+Serves a local web view of the portfolio (dashboard, plan, paycheck, alerts,
+history) over the same engine as the CLI. Most of it is read-only, but two
+explicit confirm actions write `portfolio.yaml`. See
+[docs/web-ui.md](web-ui.md) for the full page tour and security model.
+
+```sh
+uv run pb serve                    # 127.0.0.1:8377
+
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `--host HOST` | `127.0.0.1` | Address to bind. The UI has **no authentication**; localhost-only binding is the security model. Binding elsewhere exposes the UI to the network at your own risk. |
+| `--port PORT` | `8377` | Port to serve on. |
+
+`--port` must be between 1 and 65535; an out-of-range value is rejected with
+`error: --port must be between 1 and 65535` and exit `1`.
+
+Before starting uvicorn, `pb serve` trial-binds the socket; if the bind fails
+it prints `error: cannot serve on <host>:<port> — address already in use` to
+stderr and exits `1`. The bind catches **any** `OSError`, so the same message
+also covers a privileged port (`EACCES`) or an unresolvable `--host` — an
+address already in use is the most common cause, but not the only one. The UI
+never writes to `portfolio.yaml`, the history file, or the alert-state file —
+the only write any request performs is refreshing the local price cache.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
+| `1` | Invalid `--port` (outside 1–65535), or trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the
@@ -393,3 +458,4 @@ header; no SDK, stdlib only). Failures are loud:
 
 Notification failures use exit code `2`, distinguishing them from data/config
 errors (exit `1`) and from drift breaches (exit `3`).
+uv run pb serve --host 0.0.0.0 --port 9000

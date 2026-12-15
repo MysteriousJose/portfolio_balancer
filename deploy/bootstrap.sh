@@ -8,15 +8,16 @@
 # Environment:
 #   PB_REPO_DIR  repository directory (default: $HOME/portfolio_balancer;
 #                positional REPO_DIR wins over this)
-#   PB_REPO_URL  git remote to clone when REPO_DIR is absent (required in that
-#                case), SSH deploy-key form, e.g.
-#                ssh://git@<gitea-host>:222/<user>/<repo>.git
+#   PB_REPO_URL  git remote to clone when REPO_DIR is absent; defaults to the
+#                public GitHub mirror (anonymous HTTPS, no credentials needed).
+#                Override for a private remote, e.g.
+#                https://<token>@git.example.com/<user>/<repo>.git or an SSH URL.
 #
-# Assumes the read-only SSH deploy key already works (key creation is covered
-# in the runbook); this script never creates keys or touches ssh config.
+# This script never creates keys or touches ssh config.
 set -euo pipefail
 
 REPO_DIR="${1:-${PB_REPO_DIR:-$HOME/portfolio_balancer}}"
+REPO_URL="${PB_REPO_URL:-https://github.com/MysteriousJose/portfolio_balancer.git}"
 
 log() {
     printf '[bootstrap] %s\n' "$*"
@@ -40,13 +41,8 @@ elif [ -e "$REPO_DIR" ]; then
     printf 'error: %s exists but is not a git checkout\n' "$REPO_DIR" >&2
     exit 1
 else
-    if [ -z "${PB_REPO_URL:-}" ]; then
-        printf 'error: PB_REPO_URL must be set to clone %s\n' "$REPO_DIR" >&2
-        printf '  e.g. PB_REPO_URL=ssh://git@<gitea-host>:222/<user>/<repo>.git %s\n' "$0" >&2
-        exit 1
-    fi
-    log "cloning $PB_REPO_URL into $REPO_DIR"
-    git clone "$PB_REPO_URL" "$REPO_DIR"
+    log "cloning $REPO_URL into $REPO_DIR"
+    git clone "$REPO_URL" "$REPO_DIR"
 fi
 
 # 3. Dependencies + alert-state seed + smoke run.

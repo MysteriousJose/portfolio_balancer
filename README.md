@@ -31,7 +31,18 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
 | M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
+| M9 | Web skeleton + Dashboard: `pb serve` + read-only drift view with STALE badge | ✅ done |
+| M10 | Plan + Paycheck pages: paycheck income recomputes the plan; nothing persisted | ✅ done |
+| M11 | Alerts + History pages: dry-run alert verdicts + last-20 runs | ✅ done |
+| M12 | Homelab serve + docs: localhost bind, SSH tunnel, web-ui docs | 🟡 `pb serve` CLI + docs landed; homelab tunnel verification pending |
 | Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
+
+**Web UI:** `pb serve` runs a local web view (dashboard, plan, paycheck,
+alerts, history) over the same engine — no auth, localhost-only by default.
+Pages are read-only except two explicit actions: **Record paycheck** (writes
+the `income:` and `cash:` lines) and **Buy from cash** on the Plan page
+(preview, then confirm to add shares and deduct cash). See
+[docs/web-ui.md](docs/web-ui.md).
 
 ## Installation
 
@@ -111,8 +122,10 @@ Field rules (enforced by the validator in `config.py`):
   - Omitting all three is an error.
 - **`positions`** — optional mapping of ticker → share count (non-negative). Every ticker
   must appear in `targets`. `holdings` works as an alias; setting both is an error.
-- **`cash`** — optional non-negative dollar balance; counted in the portfolio total but
-  not in any target. Default `0`.
+- **`cash`** — optional non-negative dollar balance parked outside the
+  targets. It is **excluded from the portfolio total, weights, and drift**
+  (issue #45) — reported as its own dollar figure, never counted toward the
+  target split. Default `0`.
 - **`ntfy_topic`** — optional non-empty, URL-safe string (letters, digits, `-`,
   `.`, `_`, `~`) for push notifications; anything else is a config error.
 
@@ -151,11 +164,12 @@ Prices:
 Drift:
   VTI 68.2% (target 70%, drift 1.8 pts — OK)
   VXUS 31.5% (target 30%, drift 1.5 pts — OK)
-  Cash: 0.0% of portfolio
 ```
 
 An asset is flagged `ALERT` when its absolute drift is at least
-`drift_threshold_points`.
+`drift_threshold_points`. A `Cash: $... (excluded from weights)` line is
+printed below the drift table only when the config has a non-zero `cash:` —
+parked cash never enters weights or drift (issue #45).
 
 ### `pb plan`
 
@@ -173,12 +187,16 @@ Prices:
 Drift:
   VTI 68.2% (target 70%, drift 1.8 pts — OK)
   VXUS 31.5% (target 30%, drift 1.5 pts — OK)
-  Cash: 0.0% of portfolio
 $743.21 of this paycheck goes to VTI (~2.1 sh) → portfolio back at 70/30.
 Remaining $1,256.79: invest pro-rata (VTI $879.75, VXUS $377.04) to maintain the split.
 ```
 
-Without drift, the re-balance line is skipped and the whole contribution goes pro-rata.
+Without drift, the re-balance line is skipped and the whole contribution goes pro-rata —
+an on-target portfolio never gets a micro-buy recommendation, even when the
+`cash:` line is non-zero (issue #46; cash never enters the split math).
+A re-balance buy worth under `0.1` shares is dust too: its dollars are folded into
+the pro-rata line instead of printing a `$0.08 of this paycheck goes to VXUS
+(~0.0 sh)` line nobody can place.
 When the contribution can't fully cover the re-balance, all of it goes to the underweights
 and the residual drift after the contribution is shown:
 
@@ -251,8 +269,8 @@ No price at all, an unknown ticker, or a bad config is an error on stderr
 Prints the most recent check runs from the local history file
 (`~/.cache/portfolio_balancer/history.json`), newest first. Offline — no config
 needed, no prices fetched. Each line shows the UTC timestamp, per-asset weights
-with signed drift, the cash share, and a `BREACH` marker for runs that breached
-the threshold.
+with signed drift, the cash amount (dollars, new entries only), and a
+`BREACH` marker for runs that breached the threshold.
 
 ```sh
 pb history           # 10 most recent entries
@@ -388,8 +406,9 @@ The plan (see `PLAN.md` for the full version) settles on:
 - **v2 backlog** (reactive — promoted when they become real needs, see
   `v2PLAN.md`): ephemeral LXC, broker CSV holdings
   import, Stooq price fallback, relative drift, dividends and tax-lot-aware selling.
-- **v3 — local web UI** (planned, see `v3PLAN.md`): `pb serve` runs a localhost-only
-  web UI (FastAPI + Jinja2 + htmx, no JS build step) over the same engine as the CLI —
+- **v3 — local web UI** (landed in M9–M11; homelab serve pending as M12, see the
+  status table and `v3PLAN.md`): `pb serve` runs a localhost-only web UI
+  (FastAPI + Jinja2 + htmx, no JS build step) over the same engine as the CLI —
   drift dashboard, plan, paycheck form, alert-state rehearsal, and history pages.
 - **v4 — desktop app** (planned, see `v4PLAN.md`): a downloadable AppImage wrapping
   the v3 UI in a pywebview window — double-click install, bundled Python, first-run

@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}portfolio-balancer{% endblock %}</title>
+  <style>
+    /* Local tool styling: system fonts, no external assets. */
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.5;
+      color: #1f2933;
+      background: #f5f6f8;
+    }
+    .container { max-width: 60rem; margin: 0 auto; padding: 0 1rem; }
+    a { color: #1d4ed8; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header.site {
+      background: #ffffff;
+      border-bottom: 1px solid #d9dee3;
+    }
+    header.site .container {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 0.75rem 1.25rem;
+      padding-top: 0.75rem;
+      padding-bottom: 0.75rem;
+    }
+    .site-name { font-weight: 700; font-size: 1.05rem; color: #111827; }
+    nav.site a {
+      padding: 0.25rem 0.5rem;
+      border-radius: 4px;
+      color: #374151;
+    }
+    nav.site a.active {
+      background: #e5e7eb;
+      color: #111827;
+      font-weight: 600;
+    }
+
+    main { padding: 1.25rem 0 2rem; }
+    h1 { font-size: 1.4rem; margin: 0 0 1rem; }
+    h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+
+    .stale-badge {
+      display: inline-block;
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      border-radius: 4px;
+      padding: 0.35rem 0.6rem;
+      font-weight: 600;
+      margin: 0 0 1rem;
+    }
+    .banner-breach {
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #ef4444;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      font-weight: 600;
+      margin: 0 0 1rem;
+    }
+    .banner-warn {
+      background: #fef3c7;
+      color: #92400e;
+      border: 1px solid #f59e0b;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      margin: 0 0 1rem;
+    }
+    .banner-ok {
+      background: #dcfce7;
+      color: #166534;
+      border: 1px solid #22c55e;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      font-weight: 600;
+      margin: 0 0 1rem;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #ffffff;
+      border: 1px solid #d9dee3;
+      border-radius: 4px;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.45rem 0.65rem;
+      border-bottom: 1px solid #e5e7eb;
+    }
+    th { background: #f3f4f6; font-size: 0.85rem; text-transform: uppercase;
+         letter-spacing: 0.03em; color: #4b5563; }
+    tbody tr:nth-child(even) { background: #fafbfc; }
+    tbody tr:last-child td { border-bottom: none; }
+    tr.breach-row td { color: #991b1b; }
+    tr.breach-row td:first-child { font-weight: 700; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      white-space: pre-wrap;
+    }
+
+    .cards { display: flex; flex-wrap: wrap; gap: 1rem; margin: 0 0 1.25rem; }
+    .card {
+      background: #ffffff;
+      border: 1px solid #d9dee3;
+      border-radius: 4px;
+      padding: 0.75rem 1rem;
+      min-width: 10rem;
+    }
+    .card .big { font-size: 1.3rem; font-weight: 700; margin: 0; }
+
+    pre.guidance {
+      background: #ffffff;
+      border: 1px solid #d9dee3;
+      border-radius: 4px;
+      padding: 0.75rem 1rem;
+      overflow-x: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.9rem;
+      margin: 0.5rem 0 0;
+    }
+    .note { color: #4b5563; margin: 0.75rem 0 0; }
+    .error-message {
+      background: #fee2e2;
+      border: 1px solid #ef4444;
+      border-radius: 4px;
+      color: #991b1b;
+      padding: 0.75rem 1rem;
+      margin: 0 0 1rem;
+    }
+
+    form.paycheck-form { margin: 0 0 1rem; }
+    form.paycheck-form label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+    form.paycheck-form input {
+      font: inherit;
+      padding: 0.4rem 0.5rem;
+      border: 1px solid #9ca3af;
+      border-radius: 4px;
+      min-width: 12rem;
+    }
+    form.paycheck-form button {
+      font: inherit;
+      padding: 0.4rem 0.9rem;
+      margin-left: 0.5rem;
+      border: 1px solid #1d4ed8;
+      border-radius: 4px;
+      background: #1d4ed8;
+      color: #ffffff;
+      cursor: pointer;
+    }
+    /* Destructive-ish actions (config writes) get their own colour. */
+    form.paycheck-form button.record {
+      border-color: #b45309;
+      background: #b45309;
+    }
+    form.paycheck-form select {
+      font: inherit;
+      padding: 0.4rem 0.5rem;
+      border: 1px solid #9ca3af;
+      border-radius: 4px;
+    }
+    form.paycheck-form label.inline { display: inline-block; margin-left: 0.75rem; }
+    form.paycheck-form .note { margin: 0.35rem 0 0; font-size: 0.9rem; }
+    .buy-preview {
+      background: #ffffff;
+      border: 1px solid #d9dee3;
+      border-radius: 4px;
+      padding: 0.75rem 1rem;
+      margin: 0.75rem 0 0;
+    }
+    .buy-preview form { margin: 0.5rem 0 0; }
+    .form-error {
+      background: #fee2e2;
+      color: #991b1b;
+      border: 1px solid #ef4444;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      font-weight: 600;
+      margin: 0;
+    }
+
+    footer.site {
+      border-top: 1px solid #d9dee3;
+      background: #ffffff;
+      color: #6b7280;
+      font-size: 0.85rem;
+    }
+    footer.site .container { padding-top: 0.6rem; padding-bottom: 0.6rem; }
+  </style>
+</head>
+<body>
+  <header class="site">
+    <div class="container">
+      <span class="site-name">portfolio-balancer</span>
+      <nav class="site" aria-label="Main navigation">
+        <a href="/"{% if active == "dashboard" %} class="active" aria-current="page"{% endif %}>Dashboard</a>
+        <a href="/plan"{% if active == "plan" %} class="active" aria-current="page"{% endif %}>Plan</a>
+        <a href="/paycheck"{% if active == "paycheck" %} class="active" aria-current="page"{% endif %}>Paycheck</a>
+        <a href="/alerts"{% if active == "alerts" %} class="active" aria-current="page"{% endif %}>Alerts</a>
+        <a href="/history"{% if active == "history" %} class="active" aria-current="page"{% endif %}>History</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <div class="container">
+      {% if stale %}
+      <p class="stale-badge">STALE — oldest cached price from {{ oldest_stale_as_of }}</p>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+  <footer class="site">
+    <div class="container">{% if now_dt %}as of {{ now_dt }}{% endif %}</div>
+  </footer>
+  <script src="/static/htmx.min.js"></script>
+</body>
+</html>
