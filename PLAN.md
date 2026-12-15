@@ -133,6 +133,18 @@ only when their trigger condition occurs:
 - Stooq price fallback only if Yahoo proves flaky.
 - Dividend handling; tax-lot-aware selling — only if they become real needs.
 
+### v3 → see [v3PLAN.md](v3PLAN.md)
+
+v2 is done. The v3 scope (a localhost web UI — `pb serve`: drift dashboard, plan,
+paycheck, alert-state, and history views over the same engine) is planned and
+milestone-broken-down in **[v3PLAN.md](v3PLAN.md)**.
+
+### v4 → see [v4PLAN.md](v4PLAN.md)
+
+The v4 scope (a downloadable desktop app — an AppImage wrapping the v3 UI in a
+pywebview window) is planned and milestone-broken-down in
+**[v4PLAN.md](v4PLAN.md)**.
+
 ---
 
 ## AI-assistance workflow per milestone

@@ -29,37 +29,65 @@ def test_on_target_portfolio_has_zero_drift():
     assert by_ticker["VTI"].drift_points == pytest.approx(-2.0)
     assert by_ticker["VXUS"].drift_points == pytest.approx(2.0)
     assert by_ticker["VTI"].absolute_drift_points == pytest.approx(2.0)
-    assert report.cash_percent == pytest.approx(0.0)
+    assert report.cash == pytest.approx(0.0)
 
 
-def test_cash_counts_toward_total_and_dilutes_weights():
-    # 60*100 + 30*100 + 1000 cash = $10,000 total.
+def test_cash_is_excluded_from_weights_and_drift():
+    # Issue #45: parked cash must not dilute weights or inflate the total.
+    # 60*100 + 30*100 = $9,000 invested; the $1,000 cash sits outside.
     report = compute_drift(
         TARGETS_70_30,
         {"VTI": 60, "VXUS": 30},
         {"VTI": 100.0, "VXUS": 100.0},
         cash=1_000.0,
     )
-    assert report.total_value == pytest.approx(10_000.0)
-    assert _weights(report) == pytest.approx({"VTI": 60.0, "VXUS": 30.0})
-    assert report.cash_percent == pytest.approx(10.0)
+    assert report.total_value == pytest.approx(9_000.0)
+    assert _weights(report) == pytest.approx(
+        {"VTI": 66.6667, "VXUS": 33.3333}, abs=1e-3
+    )
+    assert report.cash == pytest.approx(1_000.0)
+    by_ticker = {asset.ticker: asset for asset in report.assets}
+    assert by_ticker["VTI"].drift_points == pytest.approx(-3.3333, abs=1e-3)
+    assert by_ticker["VXUS"].drift_points == pytest.approx(3.3333, abs=1e-3)
+
+    # On-target holdings stay exactly on target no matter how much cash is
+    # parked: identical weights, drift, and total to the cash=0 report.
+    with_cash = compute_drift(
+        TARGETS_70_30,
+        {"VTI": 68, "VXUS": 32},
+        {"VTI": 100.0, "VXUS": 100.0},
+        cash=50_000.0,
+    )
+    without_cash = compute_drift(
+        TARGETS_70_30,
+        {"VTI": 68, "VXUS": 32},
+        {"VTI": 100.0, "VXUS": 100.0},
+        cash=0.0,
+    )
+    assert with_cash.assets == without_cash.assets
+    assert with_cash.total_value == without_cash.total_value == pytest.approx(
+        10_000.0
+    )
+    assert with_cash.cash == pytest.approx(50_000.0)
 
 
 def test_empty_portfolio_totals_zero_and_everything_is_underweight():
     report = compute_drift(TARGETS_70_30, {}, {}, cash=0.0)
     assert report.total_value == pytest.approx(0.0)
     assert _weights(report) == pytest.approx({"VTI": 0.0, "VXUS": 0.0})
-    assert report.cash_percent == pytest.approx(0.0)
+    assert report.cash == pytest.approx(0.0)
     by_ticker = {asset.ticker: asset for asset in report.assets}
     assert by_ticker["VTI"].drift_points == pytest.approx(-70.0)
     assert by_ticker["VXUS"].drift_points == pytest.approx(-30.0)
 
 
 def test_all_cash_portfolio():
+    # No positions: the invested total is $0 and cash is reported separately
+    # (issue #45) — it never counts toward the denominator.
     report = compute_drift(TARGETS_70_30, {}, {}, cash=10_000.0)
-    assert report.total_value == pytest.approx(10_000.0)
+    assert report.total_value == pytest.approx(0.0)
     assert _weights(report) == pytest.approx({"VTI": 0.0, "VXUS": 0.0})
-    assert report.cash_percent == pytest.approx(100.0)
+    assert report.cash == pytest.approx(10_000.0)
     by_ticker = {asset.ticker: asset for asset in report.assets}
     assert by_ticker["VTI"].drift_points == pytest.approx(-70.0)
     assert by_ticker["VXUS"].drift_points == pytest.approx(-30.0)
@@ -85,7 +113,7 @@ def test_single_asset_at_100_percent():
     assert report.total_value == pytest.approx(500.0)
     assert _weights(report) == pytest.approx({"VTI": 100.0})
     assert report.assets[0].drift_points == pytest.approx(0.0)
-    assert report.cash_percent == pytest.approx(0.0)
+    assert report.cash == pytest.approx(0.0)
 
 
 def test_target_without_position_reports_zero_weight():
@@ -133,7 +161,7 @@ def test_compute_drift_from_values_matches_positions_path():
 
 def test_compute_drift_from_values_all_cash():
     report = compute_drift_from_values(TARGETS_70_30, {}, cash=500.0)
-    assert report.total_value == pytest.approx(500.0)
-    assert report.cash_percent == pytest.approx(100.0)
+    assert report.total_value == pytest.approx(0.0)
+    assert report.cash == pytest.approx(500.0)
     by_ticker = {asset.ticker: asset for asset in report.assets}
     assert by_ticker["VTI"].drift_points == pytest.approx(-70.0)

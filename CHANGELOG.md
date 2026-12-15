@@ -4,6 +4,67 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
+## Unreleased
+
+### Added
+
+- **`pb serve`** — a read-only local web view over the same engine the CLI
+  uses (same config parser, price cache, drift math, rebalance planner, and
+  alert-state verdicts; no new math). `--host` defaults to `127.0.0.1` and
+  `--port` to `8377`; before the server starts, `pb serve` trial-binds the
+  address and, if it is taken, prints
+  `error: cannot serve on <host>:<port> — address already in use` and exits
+  `1`. There is no authentication — localhost-only binding is the security
+  model, and overriding `--host` exposes the UI to the network at your own
+  risk.
+- Five pages: **Dashboard** (`/` — total portfolio value, per-asset weights
+  vs targets, signed drift, breach markers, and a STALE badge when any price
+  came from the cache), **Plan** (`/plan` — the same two-line contribution
+  guidance `pb plan` prints), **Paycheck** (`/paycheck`), **Alerts** (`/alerts`
+  — per-asset alert-state records and the live `should_alert` verdict with its
+  reason, the `pb alert --dry-run` story), and **History** (`/history` — the
+  last 20 runs, newest first, with BREACH markers).
+- An htmx paycheck form (`POST /plan/paycheck`) that recomputes the plan
+  against the entered income and renders the result in the page — nothing is
+  persisted, no trading, no notifications.
+- The invariant the whole UI is built on: the only write any request performs
+  is refreshing the local price cache with fresh quotes — `portfolio.yaml`,
+  the history file, and the alert-state file are never written.
+
+### Changed
+
+- `pb serve --port` now rejects out-of-range ports (outside 1–65535) with a
+  clean `error: --port must be between 1 and 65535` and exit `1`, instead of
+  an uncaught `OverflowError` traceback from the trial bind (issue #39).
+- The Alerts page no longer shows a "Could not load alert state" error banner
+  when the alert-state file simply doesn't exist yet (no alert has fired on
+  this machine); it shows an info note pointing at `pb alert state-create`.
+  Genuine corruption still shows the error banner (issue #42).
+- The homelab deployment no longer requires a Gitea deploy key: the LXC
+  clones and pulls from the public GitHub mirror over anonymous HTTPS, and
+  `deploy/bootstrap.sh` now defaults `PB_REPO_URL` to that mirror (override
+  only for a private remote); deployment docs updated accordingly
+  (issue #35).
+- `docs/web-ui.md` gains a troubleshooting section for "another device on the
+  LAN cannot reach the server" (issue #43).
+
+### Fixed
+
+- Cash is now excluded from the portfolio total, weights, and drift math
+  (issue #45). Putting money in the `cash:` line no longer inflates the
+  dashboard total or dilutes effective weights away from the target split.
+  `pb check`/`pb plan` report cash as a dollar figure —
+  `Cash: $1,000.00 (excluded from weights)` — and only when cash is
+  non-zero; the dashboard's first card is now **Invested**, with cash shown
+  as its own figure. History entries record `cash` (dollars) instead of
+  `cash_percent`; older entries with `cash_percent` still render.
+- The contribution plan no longer recommends micro-buys when holdings are
+  already at the target split (issue #46). The plan's split path no longer
+  receives cash at all, so parked cash can no longer dilute weights and turn
+  an on-target portfolio into an underweight that prints a dust
+  `$0.05 of VTI`-style buy; an at-target portfolio with cash now gets pure
+  pro-rata guidance and no breach.
+
 ## 0.2.0 — homelab deployment + watchdog
 
 ### Added

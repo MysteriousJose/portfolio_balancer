@@ -123,28 +123,30 @@ def test_pro_rata_rounding_sums_exactly_and_stays_within_a_cent_of_ideal():
             assert allocation.dollars == pytest.approx(ideal, abs=0.01)
 
 
-def test_all_cash_portfolio_allocates_pro_rata_to_shortfalls():
-    # No positions: every asset is an underweight, so exact restoration is
-    # impossible without selling cash. The paycheck splits pro-rata to the
-    # shortfalls (70/30 of targets) and residual drift is reported.
-    plan = make_plan(2_000.0, TARGETS_70_30, {}, {}, cash=10_000.0)
-    assert plan.targets_restored is False
+def test_empty_portfolio_deploys_pro_rata_and_lands_on_target():
+    # Issue #45: cash no longer participates in the split at all. An empty
+    # portfolio deploys the paycheck pro-rata to targets (70/30), and the
+    # invested amount lands exactly on target: restored True, zero residual
+    # drift. (Previously cash diluted the weights and the plan reported a
+    # large residual drift against the invested+cash total.)
+    plan = make_plan(2_000.0, TARGETS_70_30, {}, {})
+    assert plan.targets_restored is True
     assert _by_ticker(plan.rebalance_buys) == {"VTI": 1_400.0, "VXUS": 600.0}
     assert plan.remainder == ()
     residual = {a.ticker: a.drift_points for a in plan.residual_drift}
-    # Post-contribution: VTI 1400/12000, VXUS 600/12000, cash 10000/12000.
-    assert residual["VTI"] == pytest.approx(1400.0 / 12_000.0 * 100.0 - 70.0, abs=1e-6)
+    assert residual["VTI"] == pytest.approx(0.0, abs=1e-9)
+    assert residual["VXUS"] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_completely_empty_portfolio_deploys_by_target_weights():
-    # No positions and no cash: every shortfall is $0, so the shortfall
-    # split must fall back to target weights — the whole paycheck is
-    # deployed, never "Nothing to deploy.".
-    plan = make_plan(2_000.0, TARGETS_70_30, {}, {}, cash=0.0)
+    # No positions: every shortfall is $0, so the shortfall split must fall
+    # back to target weights — the whole paycheck is deployed, never
+    # "Nothing to deploy." The invested amount lands exactly on target.
+    plan = make_plan(2_000.0, TARGETS_70_30, {}, {})
     assert plan.deployed == pytest.approx(2_000.0)
     assert _by_ticker(plan.rebalance_buys) == {"VTI": 1_400.0, "VXUS": 600.0}
     assert plan.remainder == ()
-    assert plan.targets_restored is False
+    assert plan.targets_restored is True
     _assert_sums_to(2_000.0, plan.rebalance_buys)
 
 

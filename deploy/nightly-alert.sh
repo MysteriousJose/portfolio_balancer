@@ -5,7 +5,7 @@
 # (0 ok — alert sent, suppressed, or no breach; 1 config/data error; 2
 # notification failure; never 3). A failed `git pull --ff-only` is the one
 # exception: set -e exits with git's code before pb runs, so pb never gets
-# to record that failure (docs/deployment.md §6).
+# to record that failure (docs/deployment.md §7).
 set -euo pipefail
 
 if command -v uv >/dev/null 2>&1; then

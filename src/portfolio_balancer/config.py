@@ -56,6 +56,8 @@ class PortfolioConfig:
     drift_threshold_points: float
     contribution: Contribution
     positions: dict[str, float]
+    # Parked cash balance. Excluded from weights, drift, and the invested
+    # total (issue #45); reported separately by the drift report and UI.
     cash: float
     # Optional ntfy topic for `--notify` / `pb send-test-alert`. None when
     # the key is absent; commands that do not notify must keep working.

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — portfolio-balancer{% endblock %}
+{% block content %}
+<h1>Dashboard</h1>
+
+{% if breach %}
+<p class="banner-breach" role="alert">BREACH — an asset is at or past the drift alert threshold.</p>
+{% endif %}
+
+<section class="cards" aria-label="Portfolio totals">
+  <div class="card">
+    <h2>Invested</h2>
+    <p class="big">${{ "{:,.2f}".format(report.total_value) }}</p>
+  </div>
+  <div class="card">
+    <h2>Cash</h2>
+    <p class="big">${{ "{:,.2f}".format(report.cash) }}</p>
+    <p class="note">parked money — excluded from weights &amp; drift</p>
+  </div>
+</section>
+
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Ticker</th>
+      <th scope="col" class="num">Target %</th>
+      <th scope="col" class="num">Weight %</th>
+      <th scope="col" class="num">Drift (pts)</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for asset in report.assets %}
+    <tr{% if worst and asset.ticker == worst.ticker %} class="breach-row"{% endif %}>
+      <td>{{ asset.ticker }}</td>
+      <td class="num">{{ "%.1f"|format(asset.target_percent) }}%</td>
+      <td class="num">{{ "%.1f"|format(asset.weight_percent) }}%</td>
+      <td class="num">{{ "%+.1f"|format(asset.drift_points) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if worst %}
+<p class="note">Worst deviation: {{ worst.ticker }} at {{ "%.1f"|format(worst.absolute_drift_points) }} pts.</p>
+{% endif %}
+{% endblock %}

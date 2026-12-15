@@ -341,7 +341,8 @@ class TestCheckDriftLines:
         # VTI 72 sh * $100 = $7,200 of $10,000 => 72% weight.
         assert "VTI 72.0% (target 70%, drift 2.0 pts — OK)" in out
         assert "VXUS 28.0% (target 30%, drift 2.0 pts — OK)" in out
-        assert "Cash: 0.0% of portfolio" in out
+        # No cash line at all when the config has no cash (issue #45).
+        assert "Cash:" not in out
 
     def test_drift_at_threshold_is_alert(self, capsys, stubbed_prices, tmp_path):
         configure, _ = stubbed_prices
@@ -357,7 +358,9 @@ class TestCheckDriftLines:
         assert "VTI 65.0% (target 70%, drift 5.0 pts — ALERT)" in out
         assert "VXUS 35.0% (target 30%, drift 5.0 pts — ALERT)" in out
 
-    def test_cash_share_is_shown(self, capsys, stubbed_prices, tmp_path):
+    def test_cash_is_shown_in_dollars_and_excluded_from_weights(
+        self, capsys, stubbed_prices, tmp_path
+    ):
         configure, _ = stubbed_prices
         configure({"VTI": 100.0, "VXUS": 100.0}, {})
         config_path = _write_config(
@@ -367,8 +370,13 @@ class TestCheckDriftLines:
         exit_code = main(["check", "--config", config_path])
         out = capsys.readouterr().out
 
-        assert exit_code == 3  # VTI is 10 pts underweight at these positions
-        assert "Cash: 10.0% of portfolio" in out
+        # Issue #45: cash is reported in dollars, excluded from weights.
+        # 60/30 sh over $9,000 invested => 66.7%/33.3%, not the diluted
+        # 60%/30% of an invested+cash total.
+        assert exit_code == 3  # VTI is 3.3 pts underweight: still a breach
+        assert "VTI 66.7% (target 70%, drift 3.3 pts — ALERT)" in out
+        assert "VXUS 33.3% (target 30%, drift 3.3 pts — ALERT)" in out
+        assert "Cash: $1,000.00 (excluded from weights)" in out
 
     def test_check_without_positions_prints_underweight_drift(
         self, capsys, stubbed_prices, tmp_path
@@ -546,6 +554,40 @@ class TestPlanCommand:
         assert "Nothing to deploy." not in out
         assert "$1,400.00 of this paycheck goes to VTI" in out
         assert "$600.00 of this paycheck goes to VXUS" in out
+
+    def test_plan_with_cash_and_on_target_holdings_recommends_no_buys(
+        self, capsys, stubbed_prices, tmp_path
+    ):
+        # Issue #46: holdings exactly at the target split plus parked cash
+        # must not produce a micro-buy recommendation (the old cash-diluted
+        # weights made every asset an underweight and printed a tiny
+        # "$0.05 of VTI" buy). The whole paycheck goes pro-rata, nothing
+        # breaches, and cash is only reported in dollars.
+        configure, _ = stubbed_prices
+        configure({"VTI": 100.0, "VXUS": 100.0}, {})
+        config_path = _write_config(
+            tmp_path,
+            {
+                "portfolio": {
+                    "targets": {"VTI": 70, "VXUS": 30},
+                    "drift_threshold_points": 3,
+                    "contribution": 100,
+                    "positions": {"VTI": 7, "VXUS": 3},
+                    "cash": 750,
+                }
+            },
+        )
+
+        exit_code = main(["plan", "--config", config_path])
+        out = capsys.readouterr().out
+
+        assert exit_code == 0  # on target: no drift, no breach
+        assert "VTI 70.0% (target 70%, drift 0.0 pts — OK)" in out
+        assert "goes to" not in out  # no rebalance buys at all
+        assert "Remaining $100.00: invest pro-rata" in out
+        assert "VTI $70.00" in out
+        assert "VXUS $30.00" in out
+        assert "Cash: $750.00 (excluded from weights)" in out
 
     def test_plan_multi_overweight_restore_reports_residual_not_back_at(
         self, capsys, stubbed_prices, tmp_path
@@ -856,7 +898,7 @@ class TestHistoryAppend:
         )
 
         exit_code = main(["check", "--config", config_path])
-        assert exit_code == 3  # VTI is 10 pts underweight
+        assert exit_code == 3  # VTI is 3.3 pts underweight (issue #45 weights)
 
         history_path = tmp_path / "history.json"
         entries = json.loads(history_path.read_text(encoding="utf-8"))
@@ -867,13 +909,18 @@ class TestHistoryAppend:
             "prices",
             "weights_percent",
             "drift_points",
-            "cash_percent",
+            "cash",
             "breach",
         }
         assert entry["prices"] == {"VTI": 100.0, "VXUS": 100.0}
-        assert entry["weights_percent"] == {"VTI": 60.0, "VXUS": 30.0}
-        assert entry["drift_points"] == pytest.approx({"VTI": -10.0, "VXUS": 0.0})
-        assert entry["cash_percent"] == pytest.approx(10.0)
+        # Weights over invested value only; cash recorded in dollars.
+        assert entry["weights_percent"] == pytest.approx(
+            {"VTI": 66.6667, "VXUS": 33.3333}, abs=1e-3
+        )
+        assert entry["drift_points"] == pytest.approx(
+            {"VTI": -3.3333, "VXUS": 3.3333}, abs=1e-3
+        )
+        assert entry["cash"] == pytest.approx(1_000.0)
         assert entry["breach"] is True
 
     def test_history_write_failure_warns_and_keeps_exit_code(
@@ -1330,7 +1377,7 @@ class TestAlertCommand:
             "prices",
             "weights_percent",
             "drift_points",
-            "cash_percent",
+            "cash",
             "breach",
             "status",
         }

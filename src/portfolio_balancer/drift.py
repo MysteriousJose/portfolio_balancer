@@ -7,6 +7,11 @@ no price fetching. Callers convert holdings + prices into dollar values
 Drift is absolute only in v1: ``drift_points`` is the signed difference
 weight_percent - target_percent; ``AssetDrift.absolute_drift_points`` is
 what the alert threshold compares against.
+
+Cash is excluded from the whole calculation (issue #45): weights and drift
+are computed over invested value alone, and the cash balance is carried on
+the report as an informational figure only. Parked cash is leftover for the
+budgeting system, not part of the investment split.
 """
 
 from __future__ import annotations
@@ -31,10 +36,15 @@ class AssetDrift:
 
 @dataclass(frozen=True)
 class DriftReport:
-    """Whole-portfolio drift: total value, per-target assets, cash share."""
+    """Whole-portfolio drift: invested value, per-target assets, cash.
+
+    ``total_value`` is the invested value only (sum of position values);
+    cash is excluded from weights, drift, and the total (issue #45) and is
+    reported separately as ``cash``.
+    """
 
     total_value: float
-    cash_percent: float
+    cash: float
     assets: tuple[AssetDrift, ...]  # one per target, in targets order
 
 
@@ -60,7 +70,10 @@ def compute_drift_from_values(
 ) -> DriftReport:
     """Compute drift from per-ticker dollar values (plus optional cash).
 
-    A zero total value (empty portfolio, no cash) yields zero weights, so
+    Cash never enters the denominator: weights are shares of invested value
+    only, and ``total_value`` is the invested total (issue #45).
+
+    A zero invested value (empty portfolio) yields zero weights, so
     every target reads as fully underweight instead of dividing by zero.
     """
     unknown = sorted(set(values) - set(targets))
@@ -70,11 +83,10 @@ def compute_drift_from_values(
         )
 
     invested = sum(values.values())
-    total = invested + cash
     assets: list[AssetDrift] = []
     for ticker, target in targets.items():
         value = values.get(ticker, 0.0)
-        weight = value / total * 100.0 if total > 0 else 0.0
+        weight = value / invested * 100.0 if invested > 0 else 0.0
         assets.append(
             AssetDrift(
                 ticker=ticker,
@@ -84,8 +96,8 @@ def compute_drift_from_values(
             )
         )
     return DriftReport(
-        total_value=total,
-        cash_percent=cash / total * 100.0 if total > 0 else 0.0,
+        total_value=invested,
+        cash=cash,
         assets=tuple(assets),
     )
 

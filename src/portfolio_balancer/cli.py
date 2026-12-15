@@ -202,6 +202,32 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Print exactly what would happen and why; send nothing.",
     )
+    serve_parser = subparsers.add_parser(
+        "serve",
+        parents=[common],
+        help="Serve a read-only local web view of the portfolio.",
+        description=(
+            "Serve a read-only local web view over the same engine as the "
+            "CLI. WARNING: the UI has NO authentication; binding to localhost "
+            "only is the security model. Overriding --host exposes the UI to "
+            "the network at your own risk."
+        ),
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help=(
+            "Address to bind (default: 127.0.0.1). The UI has no "
+            "authentication — localhost-only binding is the security model; "
+            "binding elsewhere exposes it to the network at your own risk."
+        ),
+    )
+    serve_parser.add_argument(
+        "--port",
+        type=int,
+        default=8377,
+        help="Port to serve on (default: 8377).",
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -224,7 +250,48 @@ def main(argv: list[str] | None = None) -> int:
         )
     if args.command == "watchdog":
         return _cmd_watchdog(config_path, dry_run=args.dry_run)
+    if args.command == "serve":
+        return _cmd_serve(config_path, host=args.host, port=args.port)
     return _cmd_plan(config_path, args.income, notify=args.notify)
+
+
+def _cmd_serve(config_path: Path, *, host: str, port: int) -> int:
+    """Serve the read-only web UI via uvicorn; 0 on success, 1 on an
+    out-of-range port or a failed trial bind.
+
+    The trial bind happens BEFORE importing the web package so the
+    port-in-use path works even when web/app.py is absent (and so the rest
+    of the CLI never needs uvicorn at import time).
+    """
+    import socket
+
+    # Out-of-range ports would raise OverflowError (not OSError) from bind(),
+    # producing a traceback instead of a clean error (issue #39); reject them
+    # up front. Port 0 is excluded: it would ask the OS for an ephemeral
+    # port, which the trial bind cannot meaningfully pre-check for uvicorn.
+    if not 1 <= port <= 65535:
+        print(
+            f"error: --port must be between 1 and 65535, got {port}",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind((host, port))
+    except OSError:
+        print(
+            f"error: cannot serve on {host}:{port} — address already in use",
+            file=sys.stderr,
+        )
+        return 1
+
+    import uvicorn
+
+    from .web.app import create_app
+
+    uvicorn.run(create_app(config_path), host=host, port=port, log_level="info")
+    return 0
 
 
 def _cmd_check(config_path: Path, *, notify: bool) -> int:
@@ -389,9 +456,7 @@ def _run_plan(
 
     try:
         report = compute_drift(config.targets, config.positions, prices, config.cash)
-        plan = make_plan(
-            amount, config.targets, config.positions, prices, config.cash
-        )
+        plan = make_plan(amount, config.targets, config.positions, prices)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -509,7 +574,7 @@ def _append_history_entry(
             asset.ticker: asset.weight_percent for asset in report.assets
         },
         "drift_points": {asset.ticker: asset.drift_points for asset in report.assets},
-        "cash_percent": report.cash_percent,
+        "cash": report.cash,
         "breach": breach,
     }
     try:
@@ -538,14 +603,22 @@ def _cmd_history(last: int) -> int:
 
 def _format_history_entry(entry: dict) -> str:
     """One compact history line: timestamp, per-asset weight and signed
-    drift, cash share, and a BREACH marker when the run breached."""
+    drift, cash balance, and a BREACH marker when the run breached.
+
+    New entries record the cash balance in dollars (``cash``); older entries
+    recorded a share of the invested+cash total (``cash_percent``) and keep
+    rendering through the fallback.
+    """
     parts = [str(entry.get("timestamp", "?"))]
     weights = entry.get("weights_percent") or {}
     drifts = entry.get("drift_points") or {}
     for ticker, weight in weights.items():
         drift = drifts.get(ticker, 0.0)
         parts.append(f"{ticker} {weight:.1f}% ({drift:+.1f})")
-    parts.append(f"cash {entry.get('cash_percent', 0.0):.1f}%")
+    if "cash" in entry:
+        parts.append(f"cash ${entry['cash']:,.2f}")
+    else:
+        parts.append(f"cash {entry.get('cash_percent', 0.0):.1f}%")
     line = "  ".join(parts)
     if entry.get("breach"):
         line += "  BREACH"
@@ -838,7 +911,7 @@ def _append_alert_history(
             asset.ticker: asset.weight_percent for asset in report.assets
         }
         entry["drift_points"] = {asset.ticker: asset.drift_points for asset in report.assets}
-        entry["cash_percent"] = report.cash_percent
+        entry["cash"] = report.cash
     if error is not None:
         entry["error"] = error
     try:
@@ -884,9 +957,7 @@ def _format_alert_body(
             percent_of_income=config.contribution.percent_of_income,
             default_income=config.contribution.income,
         )
-        plan = make_plan(
-            amount, config.targets, config.positions, prices, config.cash
-        )
+        plan = make_plan(amount, config.targets, config.positions, prices)
     except ValueError:
         return "\n".join(lines)
     lines.append(
@@ -979,7 +1050,11 @@ def _format_drift(report: DriftReport, threshold_points: float) -> str:
             f"(target {asset.target_percent:g}%, "
             f"drift {asset.absolute_drift_points:.1f} pts \u2014 {status})"
         )
-    lines.append(f"  Cash: {report.cash_percent:.1f}% of portfolio")
+    # Cash is excluded from weights and drift (issue #45); show the parked
+    # balance in dollars, and only when there is one — a zero cash line is
+    # not portfolio news.
+    if report.cash > 0:
+        lines.append(f"  Cash: ${report.cash:,.2f} (excluded from weights)")
     return "\n".join(lines)
 
 

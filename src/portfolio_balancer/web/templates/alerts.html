@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Alerts — portfolio-balancer{% endblock %}
+{% block content %}
+<h1>Alerts</h1>
+
+{% if state_missing %}
+<p class="note">No alert state yet — the file appears when the first alert
+fires. Seed it with <code>pb alert state-create</code> if you want the state
+file in place now.</p>
+{% elif state_error %}
+<p class="banner-warn" role="alert">Could not load alert state: {{ state_error }}</p>
+{% endif %}
+
+<table>
+  <thead>
+    <tr>
+      <th scope="col">Ticker</th>
+      <th scope="col" class="num">Weight %</th>
+      <th scope="col" class="num">Target %</th>
+      <th scope="col" class="num">Abs drift (pts)</th>
+      <th scope="col">Breaching</th>
+      <th scope="col">Fires</th>
+      <th scope="col">Reason</th>
+      <th scope="col">Last alerted</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr{% if row.breaching %} class="breach-row"{% endif %}>
+      <td>{{ row.ticker }}</td>
+      <td class="num">{{ "%.1f"|format(row.weight_percent) }}%</td>
+      <td class="num">{{ "%.1f"|format(row.target_percent) }}%</td>
+      <td class="num">{{ "%.1f"|format(row.abs_drift_points) }}</td>
+      <td>{{ "yes" if row.breaching else "no" }}</td>
+      <td>{{ "yes" if row.fires else "no" }}</td>
+      <td>{{ row.reason }}</td>
+      <td>{{ row.last_alerted }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if priority_if_sent is not none %}
+<p class="note">Priority if sent: {{ priority_if_sent }}</p>
+{% endif %}
+{% endblock %}
