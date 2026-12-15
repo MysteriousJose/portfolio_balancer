@@ -4,6 +4,27 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
+## Unreleased — v4 desktop shell (M13)
+
+### Added
+
+- **`pb gui`** — opens the same web view as `pb serve` in a native desktop
+  window (pywebview on the system GTK/WebKit2GTK; the first step of v4's
+  AppImage plan). Picks a free loopback port, serves `create_app` in-process
+  on `127.0.0.1`, and shuts the server down cleanly when the window closes.
+  A second instance reads the single-instance lock in
+  `~/.cache/portfolio_balancer/gui.lock` and points at the running window
+  instead of double-binding. Needs the new `desktop` dependency group
+  (`pywebview`) and WebKit2GTK (`libwebkit2gtk-4.1` / `gir1.2-webkit`) on
+  minimal distros; missing pieces fail loudly with the exact package names.
+- **`pb gui --self-test`** — boots the server headlessly, probes
+  `GET /healthz`, and exits 0/1 without opening a window (the CI path).
+- **`GET /healthz`** — pure liveness probe on the web app: no config load,
+  no price fetch, no file I/O; answers 200 even with a missing config.
+- **`desktop` dependency group** in `pyproject.toml` (`pywebview>=5`); the
+  base install stays light, and the CLI imports the gui lazily so `pb` works
+  without the extra.
+
 ## 0.3.0 — local web UI (`pb serve`)
 
 ### Added

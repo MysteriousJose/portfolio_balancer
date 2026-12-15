@@ -231,6 +231,27 @@ def main(argv: list[str] | None = None) -> int:
         default=8377,
         help="Port to serve on (default: 8377).",
     )
+    gui_parser = subparsers.add_parser(
+        "gui",
+        parents=[common],
+        help="Open the portfolio in a native desktop window.",
+        description=(
+            "Open the same web view as `pb serve` in a native window via "
+            "pywebview (v4 desktop shell). Needs a desktop session and the "
+            "desktop extra (pywebview); a second instance points at the "
+            "running one instead of double-binding. On headless machines use "
+            "--self-test to boot the server and probe /healthz without a "
+            "window."
+        ),
+    )
+    gui_parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help=(
+            "Boot the server, probe /healthz, and exit 0/1 without opening a "
+            "window (for CI / headless verification)."
+        ),
+    )
 
     args = parser.parse_args(argv)
     config_path = getattr(args, "config", Path("portfolio.yaml"))
@@ -255,6 +276,12 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_watchdog(config_path, dry_run=args.dry_run)
     if args.command == "serve":
         return _cmd_serve(config_path, host=args.host, port=args.port)
+    if args.command == "gui":
+        # Lazy import: the rest of the CLI must work without the desktop
+        # extra (pywebview) installed.
+        from .gui import run_gui, run_self_test
+
+        return run_self_test(config_path) if args.self_test else run_gui(config_path)
     return _cmd_plan(config_path, args.income, notify=args.notify)
 
 

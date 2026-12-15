@@ -19,6 +19,10 @@ dev = [
     "pytest>=8.0",
     "httpx>=0.27",
 ]
+# Desktop app extra (v4): pywebview for `pb gui`. Base install stays light.
+desktop = [
+    "pywebview>=5.0",
+]
 
 [build-system]
 requires = ["hatchling"]
