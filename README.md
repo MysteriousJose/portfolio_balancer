@@ -30,7 +30,7 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | M5 | Scheduling prep: cron-friendly exit codes (nonzero on breach) | ✅ done |
 | M6 | Alerting math: dedupe policy, alert state, priority mapping (test-first) | ✅ done |
 | M7 | `pb alert`: dedupe-gated nightly breach alerts via ntfy | ✅ done |
-| M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | 🟡 deploy scripts + runbook landed; done-criteria is a week of unattended correct alerting/quiet |
+| M8 | Homelab deployment: Proxmox LXC + cron running the nightly alert | ✅ done, two weeks and climbing |
 | M9 | Web skeleton + Dashboard: `pb serve` + read-only drift view with STALE badge | ✅ done |
 | M10 | Plan + Paycheck pages: paycheck income recomputes the plan; nothing persisted | ✅ done |
 | M11 | Alerts + History pages: dry-run alert verdicts + last-20 runs | ✅ done |
