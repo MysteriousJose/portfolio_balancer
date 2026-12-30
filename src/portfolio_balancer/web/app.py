@@ -59,10 +59,26 @@ def create_app(
         templates=Jinja2Templates(directory=str(_PACKAGE_DIR / "templates")),
     )
     app = FastAPI(title="portfolio-balancer")
+
+    @app.get("/healthz")
+    def healthz() -> dict[str, str]:
+        """Liveness probe for `pb gui --self-test` (v4, M13).
+
+        Pure liveness: no config load, no price fetch, no file I/O — it must
+        answer 200 even when the config is missing or invalid, so CI can
+        verify the bundle without a valid portfolio.yaml.
+        """
+        return {"status": "ok"}
+
     app.mount(
         "/static",
         StaticFiles(directory=str(_PACKAGE_DIR / "static")),
         name="static",
     )
     routes.register_routes(app, seams)
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
     return app

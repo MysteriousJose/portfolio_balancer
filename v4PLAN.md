@@ -88,6 +88,8 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   0/1 without opening a window.
 - ✅ Done when: `pb gui` on the dev machine shows the real portfolio in a window and
   `pb gui --self-test` exits 0 headlessly.
+- **Current status:** implemented in `gui.py`; CLI and headless health-check tests
+  pass. Manual window verification remains pending.
 
 ### M14 — First-run experience
 - Missing-config detection in the app factory → setup page (form: tickers, targets,
@@ -96,6 +98,9 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   file without complaint (`pb check` immediately works on it).
 - ✅ Done when: on a clean machine with no config, the app walks a first-time user to
   a working dashboard, and the resulting YAML is CLI-clean.
+- **Current status:** setup route and form are implemented; `config.py` validates,
+  round-trips, and atomically creates the file without replacing existing config.
+  Route and validation tests pass.
 
 ### M15 — AppImage build
 - python-appimage recipe: manylinux wheels for `portfolio-balancer[desktop]`, run
@@ -107,6 +112,10 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   release artifact.
 - ✅ Done when: a tagged release produces an AppImage that, on a clean Debian box with
   only WebKit2GTK installed, opens the dashboard.
+- **Current status:** the AppImage builds locally and its headless self-test
+  passes. The bundled window is blocked on importing PyGObject into the bundled
+  Python runtime (issue #53); the release workflow is configured but has not yet
+  been verified on the hosted Gitea runner.
 
 ### M16 — Dogfood + docs
 - Run the AppImage as the daily driver for a week: paycheck planning from the window,

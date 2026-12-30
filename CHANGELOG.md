@@ -4,7 +4,58 @@ Notable changes per release. Release notes on Gitea/GitHub are generated from
 the commit shortlog since the previous tag; this file is the human-curated
 summary.
 
-## Unreleased
+## Unreleased — v4 desktop shell (M13)
+
+### Added
+
+- **`pb gui`** — opens the same web view as `pb serve` in a native desktop
+  window (pywebview on the system GTK/WebKit2GTK; the first step of v4's
+  AppImage plan). Picks a free loopback port, serves `create_app` in-process
+  on `127.0.0.1`, and shuts the server down cleanly when the window closes.
+  A second instance reads the single-instance lock in
+  `~/.cache/portfolio_balancer/gui.lock` and points at the running window
+  instead of double-binding. Needs the new `desktop` dependency group
+  (`pywebview`) and WebKit2GTK (`libwebkit2gtk-4.1` / `gir1.2-webkit`) on
+  minimal distros; missing pieces fail loudly with the exact package names.
+- **`pb gui --self-test`** — boots the server headlessly, probes
+  `GET /healthz`, and exits 0/1 without opening a window (the CI path).
+- **`GET /healthz`** — pure liveness probe on the web app: no config load,
+  no price fetch, no file I/O; answers 200 even with a missing config.
+- **`desktop` dependency group** in `pyproject.toml` (`pywebview>=5`); the
+  base install stays light, and the CLI imports the gui lazily so `pb` works
+  without the extra.
+- **First-run setup (M14)** — with no `portfolio.yaml`, the dashboard
+  redirects to a setup page (`/setup`): a form for assets (targets), drift
+  threshold, and contribution default writes a validated config through
+  `config.py`'s own loader, verifies the write by reading it back and diffing,
+  and reloads into the dashboard. The written file is accepted by `pb check`
+  by construction; a rejected write never survives on disk. An existing config
+  makes `/setup` redirect home.
+- **AppImage build (M15)** — `scripts/build-appimage.sh` produces
+  `dist/PortfolioBalancer-<version>-x86_64.AppImage` from the
+  `packaging/appimage/` recipe (niess/python-appimage; manylinux wheels inside:
+  Python 3.12 + engine + web app + pywebview). The headless `--self-test`
+  path is verified green inside the artifact; opening the window needs GTK
+  bindings the recipe cannot bundle (PyGObject has no manylinux wheels) —
+  tracked in issue #53 and documented honestly in `docs/release.md`.
+  `scripts/release.sh` attaches the AppImage to releases (`--skip-appimage`
+  opts out), and `.gitea/workflows/appimage.yml` builds and self-tests on
+  `v*` tags. Adds `python -m portfolio_balancer` (the AppImage entrypoint
+  form; behaves exactly like `pb`).
+- **Desktop docs (M16)** — `docs/desktop.md`: install, WebKit2GTK
+  prerequisite, first-run flow, single-instance behavior, the no-auto-update
+  caveat, the honest statement that alerting lives on the homelab cron, and
+  the audited state-isolation table (all app state is per-machine under
+  `~/.cache/portfolio_balancer/`; nothing shared with the cron, nothing
+  synced). `docs/cli.md` gains a `pb gui` section; the README milestone table
+  covers M13–M16.
+- **CI + docs sync** — the AppImage build + self-test workflow is mirrored to
+  GitHub Actions (`.github/workflows/appimage.yml`), so both platforms verify
+  tagged releases; the README status line reflects v4; `docs/desktop.md`
+  links the public releases page; `docs/release.md` and `docs/development.md`
+  note the dual CI (the pytest suite remains local-only).
+
+## 0.3.0 — local web UI (`pb serve`)
 
 ### Added
 

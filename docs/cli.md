@@ -430,6 +430,38 @@ the only write any request performs is refreshing the local price cache.
 | `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
 | `1` | Invalid `--port` (outside 1–65535), or trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
 
+## `pb gui`
+
+Opens the same web view as `pb serve` in a native desktop window using
+pywebview. It picks a free loopback port, serves the app in-process on
+`127.0.0.1`, and shuts the server down when the window closes. Install the
+desktop dependency group first; a desktop session and system WebKit2GTK are
+required for the window:
+
+```sh
+uv sync --group desktop
+uv run pb gui                 # opens the window
+uv run pb gui --self-test     # headless: boot server, probe /healthz, exit 0/1
+```
+
+`--config PATH` selects a portfolio file. By default, CLI and GUI look for
+`portfolio.yaml` in the current directory, then
+`~/.config/portfolio_balancer/portfolio.yaml`. If neither exists, the GUI
+shows first-run setup; the form creates a validated config without replacing
+an existing file. See [docs/desktop.md](desktop.md) for AppImage details and
+the known bundled-GTK limitation (issue #53).
+
+A second instance reads `~/.cache/portfolio_balancer/gui.lock`, prints the
+running instance's URL, and exits `0` — it never double-binds. A stale lock
+from a crashed instance is taken over on the next launch.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Window closed cleanly, or an instance was already running. |
+| `1` | Missing display, desktop dependency, or failed `/healthz` probe. |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.MysteriousJose.PortfolioBalancer</id>
+  <name>Portfolio Balancer</name>
+  <summary>Track a target asset allocation and plan rebalancing</summary>
+  <description>
+    <p>
+      Desktop shell over the portfolio-balancer engine: drift dashboard with
+      breach badges, contribution plan, paycheck and buy forms, alert state,
+      and history — the same app the CLI and `pb serve` use, in a native
+      window. First run walks a new user through creating portfolio.yaml.
+    </p>
+  </description>
+  <launchable type="desktop-id">portfolio-balancer.desktop</launchable>
+  <categories>
+    <category>Finance</category>
+  </categories>
+  <provides>
+    <binary>portfolio-balancer</binary>
+  </provides>
+  <metadata_license>MIT</metadata_license>
+  <content_license>MIT</content_license>
+</component>

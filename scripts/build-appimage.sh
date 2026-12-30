@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Build the Portfolio Balancer AppImage (v4, M15) into dist/.
+#
+# Usage: scripts/build-appimage.sh [PYTHON_VERSION]   (default: 3.12)
+#
+# Uses niess/python-appimage (recipe-based, manylinux wheels inside) through
+# a uv overlay environment carrying both the tool and the freshly built
+# wheel: the recipe's `local+portfolio_balancer` requirement copies the
+# package out of the build environment (niess/python-appimage PR 49), so
+# portfolio_balancer must be importable wherever python-appimage runs.
+#
+# Caveat: PyGObject — pywebview's GTK platform bindings — is a C extension
+# with no manylinux wheels, so the AppImage cannot bundle it. The window
+# needs a `gi` importable by the bundled runtime; `--self-test` works fully
+# headless without it. See docs/release.md for the honest status.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# appimagetool (and any AppImage the toolchain runs) needs FUSE to mount; CI
+# containers typically lack /dev/fuse, so extract-and-run everywhere. Harmless
+# on desktops that have FUSE.
+export APPIMAGE_EXTRACT_AND_RUN=1
+
+PYVER="${1:-3.12}"
+VERSION="$(python3 -c "import re;print(re.search(r'version = \"([^\"]+)\"', open('pyproject.toml').read()).group(1))")"
+OUT="dist/PortfolioBalancer-${VERSION}-x86_64.AppImage"
+
+# The recipe's `local+` bundling installs no dependencies, so every
+# [project.dependencies] entry must be mirrored in packaging/appimage/
+# requirements.txt. Refuse to build a bundle we know would be broken.
+python3 - <<'EOF'
+import sys
+import tomllib
+
+
+def base(requirement: str) -> str:
+    """Normalised distribution name: extras, specifiers, markers stripped."""
+    for sep in ("[", ">", "<", "=", "!", "~", ";", " ", "@"):
+        requirement = requirement.split(sep)[0]
+    return requirement.strip().lower().replace("_", "-")
+
+
+pyproject = tomllib.load(open("pyproject.toml", "rb"))
+recipe = {
+    base(line)
+    for line in open("packaging/appimage/requirements.txt")
+    if line.strip()
+    and not line.lstrip().startswith("#")
+    and not line.startswith("local+")
+}
+missing = [
+    base(dep) for dep in pyproject["project"]["dependencies"] if base(dep) not in recipe
+]
+if missing:
+    sys.exit(
+        "error: pyproject dependencies missing from "
+        f"packaging/appimage/requirements.txt: {missing}"
+    )
+print("dependency drift check: ok")
+EOF
+
+echo "==> building wheel"
+rm -rf dist
+uv build
+WHEEL="$(ls dist/portfolio_balancer-${VERSION}-py3-none-any.whl)"
+
+echo "==> building AppImage (python ${PYVER}, manylinux x86_64)"
+uv run --with python-appimage --with "${WHEEL}" -- \
+  python-appimage build app -p "${PYVER}" packaging/appimage
+
+# python-appimage names its output after the app; locate the newest AppImage
+# it produced anywhere in the tree and normalise the name for the release.
+BUILT="$(find . -path ./dist -prune -o -name '*.AppImage' -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)"
+if [[ -z "$BUILT" ]]; then
+  echo "error: python-appimage produced no AppImage" >&2
+  exit 1
+fi
+mkdir -p dist
+mv "$BUILT" "$OUT"
+chmod +x "$OUT"
+echo "==> built ${OUT} ($(du -h "$OUT" | cut -f1))"

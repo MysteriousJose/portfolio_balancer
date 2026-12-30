@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PortfolioBalancer
+Comment=Track a target asset allocation and plan rebalancing
+Exec=portfolio-balancer
+Icon=portfolio-balancer
+Categories=Finance;
+Terminal=false
