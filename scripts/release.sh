@@ -3,13 +3,14 @@
 # release to GitHub (tags sync via mirror, releases do not — we copy them).
 #
 # Usage:
-#   scripts/release.sh <version> [--title TITLE] [--notes-file FILE] [--bump] [--dry-run]
+#   scripts/release.sh <version> [--title TITLE] [--notes-file FILE] [--bump] [--dry-run] [--skip-appimage]
 #
-#   <version>      e.g. 0.2.0 or v0.2.0 (the "v" prefix is added automatically)
-#   --title        release title (default: "v<version>")
-#   --notes-file   file with release body (default: generated shortlog since last tag)
-#   --bump         also update pyproject.toml version, commit, and push main first
-#   --dry-run      print what would be done, change nothing remote
+#   <version>         e.g. 0.2.0 or v0.2.0 (the "v" prefix is added automatically)
+#   --title           release title (default: "v<version>")
+#   --notes-file      file with release body (default: generated shortlog since last tag)
+#   --bump            also update pyproject.toml version, commit, and push main first
+#   --dry-run         print what would be done, change nothing remote
+#   --skip-appimage   skip the AppImage build (v4 artifact) this release
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -33,20 +34,21 @@ fi
 scripts/release.env containing: GITEA_HOST=https://your-gitea-host}"
 
 # --- args -------------------------------------------------------------------
-VERSION="" TITLE="" NOTES_FILE="" BUMP=0 DRY=0
+VERSION="" TITLE="" NOTES_FILE="" BUMP=0 DRY=0 SKIP_APPIMAGE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --title)      TITLE="$2"; shift 2 ;;
-    --notes-file) NOTES_FILE="$2"; shift 2 ;;
-    --bump)       BUMP=1; shift ;;
-    --dry-run)    DRY=1; shift ;;
-    -h|--help)    sed -n '2,12p' "$0"; exit 0 ;;
+    --title)          TITLE="$2"; shift 2 ;;
+    --notes-file)     NOTES_FILE="$2"; shift 2 ;;
+    --bump)           BUMP=1; shift ;;
+    --dry-run)        DRY=1; shift ;;
+    --skip-appimage)  SKIP_APPIMAGE=1; shift ;;
+    -h|--help)        sed -n '2,13p' "$0"; exit 0 ;;
     -*)           echo "unknown option: $1" >&2; exit 1 ;;
     *)            [[ -z "$VERSION" ]] || { echo "one version argument only" >&2; exit 1; }
                   VERSION="$1"; shift ;;
   esac
 done
-[[ -n "$VERSION" ]] || { sed -n '2,12p' "$0"; exit 1; }
+[[ -n "$VERSION" ]] || { sed -n '2,13p' "$0"; exit 1; }
 VERSION="${VERSION#v}"
 TAG="v$VERSION"
 [[ "$TITLE" == "" ]] && TITLE="$TAG"
@@ -82,9 +84,28 @@ fi
 git remote get-url "$GH_REMOTE" >/dev/null 2>&1 || git remote add "$GH_REMOTE" "https://github.com/$GH_REPO.git"
 
 # --- build ------------------------------------------------------------------
-echo "==> building artifacts"
 rm -rf dist
-uv build
+if [[ "$SKIP_APPIMAGE" == 1 || "$DRY" == 1 ]]; then
+  echo "==> building wheel and sdist"
+  uv build
+else
+  echo "==> building wheel, sdist, and AppImage"
+  scripts/build-appimage.sh
+fi
+
+# --- AppImage (v4, M15) -------------------------------------------------------
+# The bundle joins the wheel and sdist in the upload loop below. The build
+# script checks recipe dependencies against pyproject.toml before packaging.
+if [[ "$SKIP_APPIMAGE" == 1 ]]; then
+  echo "==> --skip-appimage: skipping the AppImage build"
+elif [[ "$DRY" == 1 ]]; then
+  echo "==> dry run: would build dist/PortfolioBalancer-${VERSION}-x86_64.AppImage"
+else
+  echo "==> building AppImage"
+  # --no-build (issue #55): the wheel above is the one to ship; the AppImage
+  # script would otherwise wipe dist/ and rebuild an identical wheel.
+  scripts/build-appimage.sh --no-build
+fi
 
 # --- notes ------------------------------------------------------------------
 if [[ -z "$NOTES_FILE" ]]; then

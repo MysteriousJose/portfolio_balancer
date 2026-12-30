@@ -259,16 +259,20 @@ def test_stale_badge_when_cached_prices_are_old(config_path, state_paths, tmp_pa
 
 
 @pytest.mark.parametrize("broken", ["missing", "invalid-yaml"])
-def test_broken_config_renders_error_page(tmp_path, state_paths, broken):
+def test_broken_config_response(tmp_path, state_paths, broken):
     if broken == "missing":
         config_path = tmp_path / "does-not-exist.yaml"
     else:
         config_path = tmp_path / "portfolio.yaml"
         config_path.write_text("portfolio: {targets: [unclosed\n", encoding="utf-8")
     client = _make_client(config_path, state_paths)
-    response = client.get("/")
-    assert response.status_code == 500
-    assert response.text  # error page rendered, not an empty body
+    response = client.get("/", follow_redirects=False)
+    if broken == "missing":
+        assert response.status_code == 307
+        assert response.headers["location"] == "/setup"
+    else:
+        assert response.status_code == 500
+        assert "is not valid YAML" in response.text
 
 
 def test_serve_reports_port_in_use(tmp_path, capsys):
@@ -496,27 +500,6 @@ def test_dashboard_no_breach_when_weights_match_targets(tmp_path, state_paths):
     response = client.get("/")
     assert response.status_code == 200
     assert "BREACH" not in response.text
-
-
-@pytest.mark.parametrize(
-    ("broken", "expected_message"),
-    [
-        ("missing", "Config file not found"),
-        ("invalid-yaml", "is not valid YAML"),
-    ],
-)
-def test_error_page_shows_config_error_message(
-    tmp_path, state_paths, broken, expected_message
-):
-    if broken == "missing":
-        config_path = tmp_path / "does-not-exist.yaml"
-    else:
-        config_path = tmp_path / "portfolio.yaml"
-        config_path.write_text("portfolio: {targets: [unclosed\n", encoding="utf-8")
-    client = _make_client(config_path, state_paths)
-    response = client.get("/")
-    assert response.status_code == 500
-    assert expected_message in response.text
 
 
 def test_stale_badge_shows_formatted_oldest_as_of(config_path, state_paths):

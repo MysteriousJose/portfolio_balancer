@@ -430,6 +430,43 @@ the only write any request performs is refreshing the local price cache.
 | `0` | The server started and ran (uvicorn foreground; Ctrl-C to stop). |
 | `1` | Invalid `--port` (outside 1–65535), or trial-bind failed — most commonly the address is already in use (any bind `OSError` prints the same message, e.g. a privileged port or unresolvable host). |
 
+## `pb gui`
+
+Opens the same web view as `pb serve` in a native desktop window (pywebview
+on the system GTK/WebKit2GTK). Picks a free loopback port, serves the app
+in-process on `127.0.0.1`, and shuts the server down cleanly when the window
+closes. Needs a desktop session and the desktop extra
+(`uv sync --group desktop`); missing WebKit2GTK or pywebview fails loudly
+with the package names to install. See [docs/desktop.md](desktop.md) for the
+AppImage shape and its bundled GTK bindings (issue #53).
+
+```sh
+uv sync --group desktop
+uv run pb gui                 # opens the window
+uv run pb gui --self-test     # headless: boot server, probe /healthz, exit 0/1
+```
+
+`--config PATH` selects a portfolio file. By default, CLI and GUI look for
+`portfolio.yaml` in the current directory, then
+`~/.config/portfolio_balancer/portfolio.yaml`. If neither exists, the GUI
+shows first-run setup; the form creates a validated config without replacing
+an existing file. See [docs/desktop.md](desktop.md) for AppImage details and
+its bundled GTK bindings (issue #53).
+
+A second instance reads the single-instance lock in
+`~/.cache/portfolio_balancer/gui.lock`, prints the running instance's URL,
+and exits `0` — it never double-binds. Exit `0` there is deliberate (issue
+#52): finding a running instance is not an error, so scripts should match the
+`already running` line rather than rely on a distinct exit code. A stale lock
+from a crashed instance is taken over on the next launch.
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | Window closed cleanly, or an instance was already running. |
+| `1` | Missing display, desktop dependency, or failed `/healthz` probe. |
+
 ## Notifications (ntfy)
 
 Push the printed report to an ntfy topic. Set an optional `ntfy_topic` in the

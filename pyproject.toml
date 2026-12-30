@@ -1,6 +1,6 @@
 [project]
 name = "portfolio-balancer"
-version = "0.3.0"
+version = "0.4.0"
 description = "Tracks a target asset allocation and plans contribution-based rebalancing"
 requires-python = ">=3.11"
 dependencies = [
@@ -11,6 +11,9 @@ dependencies = [
     "jinja2>=3.1",
 ]
 
+[project.optional-dependencies]
+desktop = ["pywebview>=5.0"]
+
 [project.scripts]
 pb = "portfolio_balancer.cli:main"
 
@@ -18,6 +21,10 @@ pb = "portfolio_balancer.cli:main"
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",
+]
+# Desktop app extra (v4): pywebview for `pb gui`. Base install stays light.
+desktop = [
+    "pywebview>=5.0",
 ]
 
 [build-system]
