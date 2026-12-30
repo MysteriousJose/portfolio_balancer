@@ -39,8 +39,8 @@ and pings ntfy when the history shows no successful run for 3 or more days.
 | Watchdog | v2 backlog, promoted: `pb watchdog` + second cron line when the nightly job goes silent | ✅ done |
 | M13 | `pb gui`: pywebview desktop shell, single-instance lock, `--self-test` | ✅ done (dev-machine window verified) |
 | M14 | First-run setup page: form → validated `portfolio.yaml` → dashboard | ✅ done |
-| M15 | AppImage build: recipe, CI self-test, release artifact | 🟡 build + headless self-test verified; the window is blocked on bundling PyGObject (#53) |
-| M16 | Dogfood + `docs/desktop.md` | 🟡 docs landed; the week-long AppImage dogfood run is pending #53 |
+| M15 | AppImage build: recipe, CI self-test, release artifact | ✅ done — build + headless self-test + window (bundled PyGObject, #53) |
+| M16 | Dogfood + `docs/desktop.md` | 🟡 docs landed; #53 resolved — the week-long AppImage dogfood run is the remaining step |
 
 **Web UI:** `pb serve` runs a local web view (dashboard, plan, paycheck,
 alerts, history) over the same engine — no auth, localhost-only by default.
@@ -53,8 +53,8 @@ the `income:` and `cash:` lines) and **Buy from cash** on the Plan page
 [docs/desktop.md](docs/desktop.md)) wrap that same web view in a native
 window via pywebview, with a first-run setup page for machines with no
 config. The AppImage bundles the whole engine; its headless `--self-test`
-path is the CI verification, and its window is pending the PyGObject-bundling
-fix (#53).
+path is the CI verification, and its window bundles a container-built
+PyGObject (#53) against the system's WebKit2GTK.
 
 ## Installation
 

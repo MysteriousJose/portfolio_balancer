@@ -48,7 +48,7 @@ while [[ $# -gt 0 ]]; do
                   VERSION="$1"; shift ;;
   esac
 done
-[[ -n "$VERSION" ]] || { sed -n '2,12p' "$0"; exit 1; }
+[[ -n "$VERSION" ]] || { sed -n '2,13p' "$0"; exit 1; }
 VERSION="${VERSION#v}"
 TAG="v$VERSION"
 [[ "$TITLE" == "" ]] && TITLE="$TAG"
@@ -101,7 +101,10 @@ if [[ "$SKIP_APPIMAGE" == 1 ]]; then
 elif [[ "$DRY" == 1 ]]; then
   echo "==> dry run: would build dist/PortfolioBalancer-${VERSION}-x86_64.AppImage"
 else
-  echo "==> AppImage built"
+  echo "==> building AppImage"
+  # --no-build (issue #55): the wheel above is the one to ship; the AppImage
+  # script would otherwise wipe dist/ and rebuild an identical wheel.
+  scripts/build-appimage.sh --no-build
 fi
 
 # --- notes ------------------------------------------------------------------

@@ -31,13 +31,28 @@ Python, no `uv`, no terminal required — the engine is bundled inside.
 - **WebKit2GTK** — the window is a system webview: `libwebkit2gtk-4.1` /
   `gir1.2-webkit` on Debian/Ubuntu, `webkit2gtk-4.1` on Arch. If it is
   missing, the app fails loudly with the exact package names.
-- **⚠️ Known gap (issue #53):** opening the *window* additionally needs
-  PyGObject importable by the *bundled* Python, and PyGObject is a C
-  extension with no manylinux wheels, so the current AppImage cannot bundle
-  it. As of this writing the headless `--self-test` path is verified green
-  inside the artifact, but the window fails loudly with pywebview's platform
-  error. Until #53 lands, use `pb gui` from a checkout for the window
-  (see [docs/cli.md](cli.md)).
+- **glib / girepository** — the GTK bindings (PyGObject) are bundled inside
+  the AppImage, but the GObject-Introspection runtime and the typelibs come
+  from the system, as do WebKit2GTK itself. Anything that can run a GTK app
+  can run this window.
+
+### The bundled GTK bindings (issue #53)
+
+pywebview's Linux window needs PyGObject (`gi`) importable by the *bundled*
+Python — a C extension with no manylinux wheels, so it cannot ride in
+`requirements.txt` like everything else. `scripts/build-pygobject.sh` solves
+it: it builds PyGObject 3.44.2 against the bundled Python 3.12 inside a
+`manylinux_2_28` container and drops the result in `packaging/appimage/pygobject/`
+(gitignored, ~3MB), which `scripts/build-appimage.sh` bundles via the
+tool's `--extra-data`. At runtime the entrypoint puts it on `PYTHONPATH`;
+the only bundled shared library is `libffi.so.6` (37KB — modern distros no
+longer ship it), everything else (`glib`, `girepository-1.0`, `Gtk`,
+`WebKit2`, typelibs) resolves from the system.
+
+If `packaging/appimage/pygobject/` is absent, the AppImage build prints a
+warning and produces a headless-only artifact: `--self-test` works, the
+window does not. Run `scripts/build-pygobject.sh` (needs docker) before
+building a window-capable AppImage.
 
 ## First run
 
@@ -61,6 +76,25 @@ falling back to `~/.config/portfolio_balancer/portfolio.yaml` (or an explicit
 boots the bundled server headlessly, probes `/healthz`, and exits `0`/`1`
 without opening a window. This is the same check CI runs on every `v*` tag
 (`.gitea/workflows/appimage.yml`, under xvfb).
+
+## Desktop-menu integration
+
+The AppImage carries a validated `.desktop` entry (`Name=PortfolioBalancer`).
+How it gets into your menu depends on the tool you use:
+
+- **appimaged / AppImageLauncher** (recommended): point them at the file —
+  they extract the entry, rewrite `Exec=` to the AppImage's own path, and
+  register it. The `Exec=portfolio-balancer` value in the recipe is a
+  placeholder for that rewrite; the AppImage runtime itself exposes only
+  `AppRun`, so nothing else is needed for these tools.
+- **Manual**: copy the AppImage somewhere on your `PATH` (e.g.
+  `~/.local/bin/PortfolioBalancer.AppImage`), then install a `.desktop`
+  entry whose `Exec=` points at that file, e.g.
+  `Exec=/home/you/.local/bin/PortfolioBalancer.AppImage`. Validate any hand
+  written entry with `desktop-file-validate` (`desktop-file-utils`).
+
+Double-clicking the `.AppImage` itself works in most desktop environments
+without any of this.
 
 ## Single instance
 

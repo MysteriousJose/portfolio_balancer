@@ -432,11 +432,13 @@ the only write any request performs is refreshing the local price cache.
 
 ## `pb gui`
 
-Opens the same web view as `pb serve` in a native desktop window using
-pywebview. It picks a free loopback port, serves the app in-process on
-`127.0.0.1`, and shuts the server down when the window closes. Install the
-desktop dependency group first; a desktop session and system WebKit2GTK are
-required for the window:
+Opens the same web view as `pb serve` in a native desktop window (pywebview
+on the system GTK/WebKit2GTK). Picks a free loopback port, serves the app
+in-process on `127.0.0.1`, and shuts the server down cleanly when the window
+closes. Needs a desktop session and the desktop extra
+(`uv sync --group desktop`); missing WebKit2GTK or pywebview fails loudly
+with the package names to install. See [docs/desktop.md](desktop.md) for the
+AppImage shape and its bundled GTK bindings (issue #53).
 
 ```sh
 uv sync --group desktop
@@ -449,10 +451,13 @@ uv run pb gui --self-test     # headless: boot server, probe /healthz, exit 0/1
 `~/.config/portfolio_balancer/portfolio.yaml`. If neither exists, the GUI
 shows first-run setup; the form creates a validated config without replacing
 an existing file. See [docs/desktop.md](desktop.md) for AppImage details and
-the known bundled-GTK limitation (issue #53).
+its bundled GTK bindings (issue #53).
 
-A second instance reads `~/.cache/portfolio_balancer/gui.lock`, prints the
-running instance's URL, and exits `0` — it never double-binds. A stale lock
+A second instance reads the single-instance lock in
+`~/.cache/portfolio_balancer/gui.lock`, prints the running instance's URL,
+and exits `0` — it never double-binds. Exit `0` there is deliberate (issue
+#52): finding a running instance is not an error, so scripts should match the
+`already running` line rather than rely on a distinct exit code. A stale lock
 from a crashed instance is taken over on the next launch.
 
 ### Exit codes

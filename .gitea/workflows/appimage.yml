@@ -16,6 +16,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Build PyGObject bindings (window support, #53)
+        run: scripts/build-pygobject.sh
       - name: Build AppImage
         run: scripts/build-appimage.sh
       - name: Headless self-test (xvfb)
