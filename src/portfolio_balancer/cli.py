@@ -83,7 +83,10 @@ def main(argv: list[str] | None = None) -> int:
         # before the subcommand; an explicit flag on the subcommand wins.
         default=argparse.SUPPRESS,
         type=Path,
-        help="Path to portfolio.yaml (default: portfolio.yaml in cwd)",
+        help=(
+            "Path to portfolio.yaml (default: cwd/portfolio.yaml, falling back "
+            "to ~/.config/portfolio_balancer/portfolio.yaml)"
+        ),
     )
 
     parser = argparse.ArgumentParser(
@@ -254,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    config_path = getattr(args, "config", Path("portfolio.yaml"))
+    config_path = getattr(args, "config", None) or discover_config_path()
 
     if args.command == "check":
         return _cmd_check(config_path, notify=args.notify)
@@ -283,6 +286,17 @@ def main(argv: list[str] | None = None) -> int:
 
         return run_self_test(config_path) if args.self_test else run_gui(config_path)
     return _cmd_plan(config_path, args.income, notify=args.notify)
+
+
+def discover_config_path(*, cwd: Path | None = None, home: Path | None = None) -> Path:
+    """Find the default config: cwd first, then the per-user config dir."""
+    current_dir = Path.cwd() if cwd is None else Path(cwd)
+    home_dir = Path.home() if home is None else Path(home)
+    local = current_dir / "portfolio.yaml"
+    if local.is_file():
+        return local
+    user_config = home_dir / ".config" / "portfolio_balancer" / "portfolio.yaml"
+    return user_config if user_config.is_file() else local
 
 
 def _cmd_serve(config_path: Path, *, host: str, port: int) -> int:

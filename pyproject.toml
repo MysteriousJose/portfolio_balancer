@@ -11,6 +11,9 @@ dependencies = [
     "jinja2>=3.1",
 ]
 
+[project.optional-dependencies]
+desktop = ["pywebview>=5.0"]
+
 [project.scripts]
 pb = "portfolio_balancer.cli:main"
 

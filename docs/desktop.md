@@ -48,8 +48,9 @@ through the same loader the CLI uses, verifies the write by reading it back,
 and drops you on the dashboard. The file is CLI-clean by construction —
 `pb check` works on it immediately.
 
-Config discovery is the CLI's: `portfolio.yaml` in the current directory
-(or `--config`). The app writes nothing else besides its own state (below).
+Config discovery matches the CLI: `portfolio.yaml` in the current directory,
+falling back to `~/.config/portfolio_balancer/portfolio.yaml` (or an explicit
+`--config`). The app writes nothing else besides its own state (below).
 
 ## Verifying an install
 
