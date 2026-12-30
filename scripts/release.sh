@@ -8,7 +8,7 @@
 #   <version>         e.g. 0.2.0 or v0.2.0 (the "v" prefix is added automatically)
 #   --title           release title (default: "v<version>")
 #   --notes-file      file with release body (default: generated shortlog since last tag)
-#   --bump            also update pyproject.toml version, commit, and push main first
+#   --bump            also update pyproject.toml version and commit it on dev
 #   --dry-run         print what would be done, change nothing remote
 #   --skip-appimage   skip the AppImage build (v4 artifact) this release
 set -euo pipefail
@@ -53,6 +53,9 @@ VERSION="${VERSION#v}"
 TAG="v$VERSION"
 [[ "$TITLE" == "" ]] && TITLE="$TAG"
 
+CURRENT_BRANCH=$(git branch --show-current)
+[[ "$CURRENT_BRANCH" == "dev" ]] || { echo "error: releases must be run from dev (currently on $CURRENT_BRANCH)" >&2; exit 1; }
+
 gitea_api() { curl -sS -H "Authorization: token $GITEA_TOKEN" "$@"; }
 
 # --- token ------------------------------------------------------------------
@@ -62,12 +65,11 @@ GITEA_TOKEN="${GITEA_TOKEN:-$(python3 -c "import json;print(json.load(open('$MCP
 PYPROJECT_VERSION=$(python3 -c "import re;print(re.search(r'version = \"([^\"]+)\"', open('pyproject.toml').read()).group(1))")
 if [[ "$BUMP" == 1 && "$PYPROJECT_VERSION" != "$VERSION" ]]; then
   if [[ "$DRY" == 1 ]]; then
-    echo "==> dry run: would bump pyproject.toml $PYPROJECT_VERSION -> $VERSION, commit, push origin main"
+    echo "==> dry run: would bump pyproject.toml $PYPROJECT_VERSION -> $VERSION, commit, and push dev"
   else
     sed -i "s/^version = \"$PYPROJECT_VERSION\"/version = \"$VERSION\"/" pyproject.toml
     git add pyproject.toml
     git commit -m "release: $TAG"
-    git push origin main
     echo "==> bumped pyproject.toml to $VERSION"
   fi
 fi
@@ -123,13 +125,25 @@ if [[ -z "$NOTES_FILE" ]]; then
 fi
 
 if [[ "$DRY" == 1 ]]; then
-  echo "==> dry run: would tag $TAG at $(git rev-parse --short HEAD), create Gitea release + GitHub release with:"
+  echo "==> dry run: would push dev, open and merge a dev -> main PR, tag the resulting main merge commit, and create Gitea + GitHub releases with:"
   ls -1 dist/ | sed 's/^/    /'
   exit 0
 fi
 
-# --- tag + Gitea release ----------------------------------------------------
-SHA=$(git rev-parse HEAD)
+# --- promote dev to main through a Gitea PR -------------------------------
+git push origin dev
+PR_PAYLOAD=$(mktemp)
+printf '{"head":"dev","base":"main","title":"Release %s","body":"Promote dev for %s release."}' "$TAG" "$TAG" > "$PR_PAYLOAD"
+PR_JSON=$(gitea_api -X POST "$GITEA_HOST/api/v1/repos/$GITEA_OWNER/$GITEA_REPO/pulls" \
+  -H 'Content-Type: application/json' -d "@$PR_PAYLOAD")
+PR_INDEX=$(printf '%s' "$PR_JSON" | python3 -c "import json,sys; print(json.load(sys.stdin)['number'])")
+echo "==> merging Gitea PR #$PR_INDEX with a merge commit"
+printf '{"Do":"merge","merge_title":"Merge dev into main for %s","merge_message":"Release %s"}' "$TAG" "$TAG" > "$PR_PAYLOAD"
+gitea_api -X POST "$GITEA_HOST/api/v1/repos/$GITEA_OWNER/$GITEA_REPO/pulls/$PR_INDEX/merge" \
+  -H 'Content-Type: application/json' -d "@$PR_PAYLOAD" >/dev/null
+git fetch origin main
+git merge-base --is-ancestor HEAD origin/main || { echo "error: merged main does not contain dev HEAD" >&2; exit 1; }
+SHA=$(git rev-parse origin/main)
 git tag -a "$TAG" -m "$TITLE" "$SHA"
 git push origin "$TAG"
 echo "==> creating Gitea release $TAG"
@@ -146,8 +160,8 @@ for f in dist/*; do
   echo "    uploaded $(basename "$f")"
 done
 
-# --- GitHub (mirror syncs tags, but push directly to be safe) ---------------
-git push "$GH_REMOTE" "$TAG"
+# --- GitHub (mirror syncs branches/tags, push directly to be safe) ---------
+git push "$GH_REMOTE" dev main "$TAG"
 echo "==> creating GitHub release $TAG"
 gh release create "$TAG" -R "$GH_REPO" dist/* --title "$TITLE" --notes-file "$NOTES_FILE"
 
