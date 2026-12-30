@@ -441,24 +441,31 @@ with the package names to install. See [docs/desktop.md](desktop.md) for the
 AppImage shape and its bundled GTK bindings (issue #53).
 
 ```sh
+uv sync --group desktop
 uv run pb gui                 # opens the window
-uv run pb gui --self-test     # headless: boot the server, probe /healthz, exit 0/1
+uv run pb gui --self-test     # headless: boot server, probe /healthz, exit 0/1
 ```
+
+`--config PATH` selects a portfolio file. By default, CLI and GUI look for
+`portfolio.yaml` in the current directory, then
+`~/.config/portfolio_balancer/portfolio.yaml`. If neither exists, the GUI
+shows first-run setup; the form creates a validated config without replacing
+an existing file. See [docs/desktop.md](desktop.md) for AppImage details and
+its bundled GTK bindings (issue #53).
 
 A second instance reads the single-instance lock in
 `~/.cache/portfolio_balancer/gui.lock`, prints the running instance's URL,
-and exits `0` — it never double-binds. Exit `0` there is a deliberate
-decision (issue #52): finding a running instance is not an error, so scripts
-that need to tell the cases apart should match the `already running` line
-rather than rely on a distinct exit code. A lock left by a crashed instance is
-taken over on the next launch.
+and exits `0` — it never double-binds. Exit `0` there is deliberate (issue
+#52): finding a running instance is not an error, so scripts should match the
+`already running` line rather than rely on a distinct exit code. A stale lock
+from a crashed instance is taken over on the next launch.
 
 ### Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | The window opened and closed cleanly — or an instance was already running (its URL is printed). |
-| `1` | No display (`--self-test` is the headless path), pywebview/WebKit2GTK missing, the window failed to open, or (with `--self-test`) the `/healthz` probe failed. |
+| `0` | Window closed cleanly, or an instance was already running. |
+| `1` | Missing display, desktop dependency, or failed `/healthz` probe. |
 
 ## Notifications (ntfy)
 

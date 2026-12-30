@@ -84,14 +84,18 @@ fi
 git remote get-url "$GH_REMOTE" >/dev/null 2>&1 || git remote add "$GH_REMOTE" "https://github.com/$GH_REPO.git"
 
 # --- build ------------------------------------------------------------------
-echo "==> building artifacts"
 rm -rf dist
-uv build
+if [[ "$SKIP_APPIMAGE" == 1 || "$DRY" == 1 ]]; then
+  echo "==> building wheel and sdist"
+  uv build
+else
+  echo "==> building wheel, sdist, and AppImage"
+  scripts/build-appimage.sh
+fi
 
 # --- AppImage (v4, M15) -------------------------------------------------------
-# Joins the wheel/sdist as a release artifact (the upload loop below takes
-# everything in dist/). The build script refuses to run if pyproject
-# dependencies and the recipe's requirements.txt have drifted apart.
+# The bundle joins the wheel and sdist in the upload loop below. The build
+# script checks recipe dependencies against pyproject.toml before packaging.
 if [[ "$SKIP_APPIMAGE" == 1 ]]; then
   echo "==> --skip-appimage: skipping the AppImage build"
 elif [[ "$DRY" == 1 ]]; then

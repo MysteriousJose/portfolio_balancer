@@ -1,8 +1,8 @@
 # Releasing
 
-`scripts/release.sh` publishes a version end to end: it builds the wheel + sdist,
-tags and releases on **Gitea** (the source of truth), then copies the release to
-**GitHub** (the public mirror).
+`scripts/release.sh` publishes a version end to end: it builds the wheel, sdist,
+and Linux x86_64 AppImage, tags and releases on **Gitea** (the source of truth),
+then copies the release and artifacts to **GitHub** (the public mirror).
 
 ## Why two platforms
 
@@ -33,26 +33,32 @@ artifacts.
 | `--title TITLE` | Release title. Default: the tag name. |
 | `--notes-file FILE` | Release body. Default: generated `Release <tag>` + one-line-per-commit shortlog since the previous tag. |
 | `--bump` | Update the `version` in `pyproject.toml`, commit as `release: <tag>`, and push `main` before tagging. |
-| `--dry-run` | Run every check, build artifacts, and print what would happen — without touching remotes or committing. |
+| `--dry-run` | Build the wheel and sdist, then print what would happen — without touching remotes or committing. |
+| `--skip-appimage` | Skip the AppImage build for this release. |
 
 ## What it does, in order
 
 1. **Validate** — the tag must not exist locally or on Gitea; the `pyproject.toml`
    version must match the argument (unless `--bump`).
-2. **Build** — `rm -rf dist && uv build` → `dist/portfolio_balancer-<version>.whl`
-   and `.tar.gz`, plus `dist/PortfolioBalancer-<version>-x86_64.AppImage`
-   (skip with `--skip-appimage`; see [AppImage artifact](#appimage-artifact-v4)).
-   The AppImage step reuses the wheel just built (`--no-build`, issue #55) and
-   the `python-appimage` tool is version-pinned (issue #56).
+2. **Build** — `rm -rf dist && uv build` produces the wheel and sdist. Unless
+   `--skip-appimage` is supplied, `scripts/build-appimage.sh` also creates
+   `dist/PortfolioBalancer-<version>-x86_64.AppImage` (see
+   [AppImage artifact](#appimage-artifact-v4)). The AppImage step reuses the
+   wheel just built (`--no-build`, issue #55), and `python-appimage` is
+   version-pinned (issue #56).
 3. **Tag + Gitea release** — annotated tag at `HEAD`, pushed to `origin`; the
    Gitea release is created via the REST API and all artifacts uploaded.
 4. **GitHub release** — the tag is pushed to the `github` remote directly (the
    mirror would eventually sync it too, but pushing avoids the race), then
    `gh release create` attaches the same artifacts with the same title and body.
 
+The `.gitea/workflows/appimage.yml` tag workflow builds the AppImage and runs
+`pb gui --self-test` under Xvfb with AppImage extraction mode enabled. It is a
+headless server/health smoke test; it does not verify a real desktop window.
+
 ## Requirements
 
-- `uv` on PATH (builds artifacts), `git`, `gh` authenticated against github.com
+- `uv` on PATH, Python 3.12, `git`, and `gh` authenticated against github.com
   (creates the GitHub release).
 - For the AppImage (unless `--skip-appimage`): network access —
   `python-appimage` downloads a manylinux Python runtime, `appimagetool`, and
@@ -77,17 +83,18 @@ artifacts.
 ## AppImage artifact (v4)
 
 Every release also ships `dist/PortfolioBalancer-<version>-x86_64.AppImage`,
-built by `scripts/build-appimage.sh` from the recipe in `packaging/appimage/`
-(niess/python-appimage: recipe-based, manylinux wheels inside) and attached to
+built by `scripts/build-appimage.sh` from `packaging/appimage/` and attached to
 the Gitea and GitHub releases alongside the wheel and sdist. `--skip-appimage`
-opts out; `--dry-run` reports the build without running it.
+opts out; `--dry-run` builds only the wheel and sdist, then reports the AppImage
+it would have built.
 
 ### What it is
 
 A self-contained x86_64 Linux AppImage: Python 3.12, the engine, the web app,
 and pywebview are bundled. Double-clicking it runs `pb gui` (the v3 UI in a
-native window); `PortfolioBalancer.AppImage --self-test` boots the server
-headlessly and probes `/healthz` — the CI verification path, no display needed.
+native window); `PortfolioBalancer-<version>-x86_64.AppImage --self-test` boots
+the server headlessly and probes `/healthz` — the CI verification path, no
+display needed.
 
 ### Window bindings: bundled PyGObject (issue #53)
 
@@ -108,12 +115,10 @@ window-capable; local builds need docker once to produce the bundle.
 
 ### CI
 
-`.gitea/workflows/appimage.yml` and its GitHub mirror
-`.github/workflows/appimage.yml` build on every `v*` tag and run the
+`.gitea/workflows/appimage.yml` builds on every `v*` tag and runs the
 self-test under xvfb in a headless container. `scripts/release.sh` pushes the
-tag to both remotes, so both platforms verify the same artifact. The Gitea job
-runs when a Gitea Actions runner is registered for the instance; the labels
-match GitHub's.
+tag to both remotes; the Gitea job runs when an Actions runner is registered
+for the instance. This smoke test does not verify a real desktop window.
 
 ## Manual equivalent
 

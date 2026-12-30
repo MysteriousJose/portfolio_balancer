@@ -14,6 +14,10 @@ build/
 .ruff_cache/
 uv.lock
 
+# Local PyGObject build artifacts are platform-specific and are not used by
+# the checked-in AppImage recipe. Keep generated bindings and shared libraries out.
+packaging/appimage/pygobject/
+
 # Live portfolio config (untracked; copy portfolio.example.yaml to create it)
 portfolio.yaml
 

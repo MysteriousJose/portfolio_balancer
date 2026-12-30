@@ -76,4 +76,9 @@ def create_app(
         name="static",
     )
     routes.register_routes(app, seams)
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
     return app

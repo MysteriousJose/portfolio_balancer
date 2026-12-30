@@ -19,8 +19,8 @@ Dependencies: `pyyaml` (config), `yfinance` (prices); dev group: `pytest`.
 .venv/bin/pytest -q        # or: uv run pytest
 ```
 
-CI builds and verifies the AppImage on `v*` tags (`.gitea/workflows/` +
-`.github/workflows/appimage.yml`, headless `--self-test` under xvfb); the
+Gitea Actions builds and smoke-tests the AppImage on `v*` tags
+(`.gitea/workflows/appimage.yml`, headless `--self-test` under xvfb); the
 pytest suite itself runs locally — there is no pytest CI workflow yet.
 
 The suite must pass **without network access** — every external seam is stubbed:
