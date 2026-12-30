@@ -1,0 +1,14 @@
+# Runtime dependencies for the AppImage bundle. The `local+` tag copies the
+# package tree but installs NO dependencies, so every [project.dependencies]
+# entry in pyproject.toml must be mirrored here — scripts/build-appimage.sh
+# fails loudly if the two drift apart.
+local+portfolio_balancer
+# Desktop shell dependency (pure Python). The GTK platform bindings
+# (PyGObject) are NOT bundleable this way — see docs/release.md.
+pywebview>=5.0
+# Engine + web dependencies (mirror pyproject.toml [project.dependencies]):
+pyyaml>=6.0
+yfinance>=1.8.0
+fastapi>=0.115
+uvicorn>=0.30
+jinja2>=3.1

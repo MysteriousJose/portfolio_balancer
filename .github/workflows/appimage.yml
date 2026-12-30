@@ -1,0 +1,29 @@
+# Build the AppImage on every v* tag and verify it headlessly (v4, M15).
+#
+# GitHub mirror of .gitea/workflows/appimage.yml: scripts/release.sh pushes
+# tags to both remotes, so both platforms verify the same artifact. The
+# self-test needs no display — it boots the server and probes /healthz — but
+# runs under xvfb per v4PLAN.md as belt-and-braces.
+name: appimage
+
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build-and-selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Build PyGObject bindings (window support, #53)
+        run: scripts/build-pygobject.sh
+      - name: Build AppImage
+        run: scripts/build-appimage.sh
+      - name: Headless self-test (xvfb)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a \
+            ./dist/PortfolioBalancer-*-x86_64.AppImage --self-test

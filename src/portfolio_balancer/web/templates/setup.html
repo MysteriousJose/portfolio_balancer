@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Setup — portfolio-balancer{% endblock %}
+{% block content %}
+<h1>Set up your portfolio</h1>
+<p class="note">
+  No <code>portfolio.yaml</code> was found. Describe your target allocation and a
+  contribution default; the app writes a validated config in the same file and
+  format the CLI uses, then takes you to the dashboard. Holdings start empty —
+  add them later with <code>pb buy</code> or the Plan page.
+</p>
+
+{% if form_error %}
+<p class="form-error" role="alert">{{ form_error }}</p>
+{% endif %}
+
+<form class="paycheck-form" method="post" action="/setup">
+  <label for="assets">Assets — one "TICKER WEIGHT" per line (weights must sum to 100%)</label>
+  <textarea id="assets" name="assets" rows="4" required placeholder="VTI 70&#10;VXUS 30">{{ values.get("assets", "") }}</textarea>
+
+  <label for="threshold">Drift threshold in points (optional, default 3)</label>
+  <input id="threshold" name="threshold" type="number" step="any" min="0" value="{{ values.get("threshold", "") }}">
+
+  <h2>Contribution default — pick one model</h2>
+  <label for="contribution_amount">Fixed contribution amount ($)</label>
+  <input id="contribution_amount" name="contribution_amount" type="number" step="any" min="0" value="{{ values.get("contribution_amount", "") }}">
+
+  <label for="percent_of_income">Percent of income (%)</label>
+  <input id="percent_of_income" name="percent_of_income" type="number" step="any" min="0" value="{{ values.get("percent_of_income", "") }}">
+
+  <label for="income">Income ($ — required with the percent model)</label>
+  <input id="income" name="income" type="number" step="any" min="0" value="{{ values.get("income", "") }}">
+
+  <p>
+    <button type="submit" class="record">Create portfolio.yaml</button>
+  </p>
+  <p class="note">
+    <strong>Writes portfolio.yaml</strong> — validated with the same loader the
+    CLI uses, then verified by reading it back before the dashboard opens.
+  </p>
+</form>
+{% endblock %}

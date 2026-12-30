@@ -14,12 +14,21 @@ build/
 .ruff_cache/
 uv.lock
 
+# Local PyGObject build artifacts are platform-specific and are not used by
+# the checked-in AppImage recipe. Keep generated bindings and shared libraries out.
+packaging/appimage/pygobject/
+
 # Live portfolio config (untracked; copy portfolio.example.yaml to create it)
 portfolio.yaml
 
 # Deployment-specific release config (internal hostnames/IPs -- never commit)
 scripts/release.env
 .env
+
+# PyGObject bindings built by scripts/build-pygobject.sh for the AppImage
+# (issue #53): ~3MB of machine-built C extensions, rebuilt on demand, not
+# committed.
+packaging/appimage/pygobject/
 
 # Backup of the live config written by record.py before each edit
 *.bak

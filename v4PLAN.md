@@ -88,6 +88,8 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   0/1 without opening a window.
 - ✅ Done when: `pb gui` on the dev machine shows the real portfolio in a window and
   `pb gui --self-test` exits 0 headlessly.
+- **Current status:** implemented in `gui.py`; CLI and headless health-check tests
+  pass. Manual window verification remains pending.
 
 ### M14 — First-run experience
 - Missing-config detection in the app factory → setup page (form: tickers, targets,
@@ -96,6 +98,9 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   file without complaint (`pb check` immediately works on it).
 - ✅ Done when: on a clean machine with no config, the app walks a first-time user to
   a working dashboard, and the resulting YAML is CLI-clean.
+- **Current status:** setup route and form are implemented; `config.py` validates,
+  round-trips, and atomically creates the file without replacing existing config.
+  Route and validation tests pass.
 
 ### M15 — AppImage build
 - python-appimage recipe: manylinux wheels for `portfolio-balancer[desktop]`, run
@@ -107,6 +112,10 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
   release artifact.
 - ✅ Done when: a tagged release produces an AppImage that, on a clean Debian box with
   only WebKit2GTK installed, opens the dashboard.
+- **Current status:** the AppImage builds locally and its headless self-test
+  passes. The bundled window is blocked on importing PyGObject into the bundled
+  Python runtime (issue #53); the release workflow is configured but has not yet
+  been verified on the hosted Gitea runner.
 
 ### M16 — Dogfood + docs
 - Run the AppImage as the daily driver for a week: paycheck planning from the window,
@@ -129,7 +138,7 @@ no state, computes nothing, renders nothing. If it grows logic, that logic belon
 | Bundled Chromium (Electron-style) | System WebKit2GTK proves broken across target distros | Rebuild the shell around a bundled browser; keep `web/` as the single UI source so the swap is contained |
 | Native Qt front-end | pywebview's webview is a permanent second-class citizen | Full rewrite of the shell only — never of the math |
 | **Accounts** (per-account `portfolio.yaml`, hard isolation between them) | A second *person* needs the UI, not a second portfolio file — see [Accounts](#accounts-proposed--not-scheduled) below. Unlike the other rows this is **not** a small feature: it retires v3's no-auth stance and its single-global-config assumption | Form + validation via `config.py`, per-account state paths, a session layer. Promote deliberately, not incrementally |
-| Serialize price-cache writes (issue #41) | Lost updates become observable (stale/redundant fetches under load), or a second writer process appears (two `pb serve` instances, cron overlap) | A module-level `threading.Lock` around the `update_cache` call in `routes.py` — ~15 min, behavior-neutral, no contract change. Cross-process races would need `fcntl` file locks; only if a second writer ever shows up. The race is self-healing today (mangled cache → refetch), hence backlog not milestone |
+| Serialize price-cache writes (issue #41 — in-process lock shipped; the `fcntl` cross-process variant stays pinned) | Lost updates become observable (stale/redundant fetches under load), or a second writer process appears (two `pb serve` instances, cron overlap) | A module-level `threading.Lock` around the `update_cache` call in `routes.py` — ~15 min, behavior-neutral, no contract change. Cross-process races would need `fcntl` file locks; only if a second writer ever shows up. The race is self-healing today (mangled cache → refetch), hence backlog not milestone |
 
 ---
 
