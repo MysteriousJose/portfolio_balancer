@@ -20,7 +20,7 @@ artifacts.
 # custom title and release body
 ./scripts/release.sh 0.2.0 --title "v0.2.0 — nightly alerts" --notes-file RELEASE_NOTES.md
 
-# bump pyproject.toml first (commit + push main), then release
+# bump pyproject.toml on dev, then promote dev to main through a merge-commit PR
 ./scripts/release.sh 0.2.0 --bump
 
 # preview everything; no remote writes, no local commits
@@ -32,7 +32,7 @@ artifacts.
 | `<version>` | Required. `0.2.0` or `v0.2.0` — the `v` prefix is added automatically. The tag is placed at current `HEAD`. |
 | `--title TITLE` | Release title. Default: the tag name. |
 | `--notes-file FILE` | Release body. Default: generated `Release <tag>` + one-line-per-commit shortlog since the previous tag. |
-| `--bump` | Update the `version` in `pyproject.toml`, commit as `release: <tag>`, and push `main` before tagging. |
+| `--bump` | Update the `version` in `pyproject.toml` and commit as `release: <tag>` on `dev`; the promotion step pushes it and opens the PR. |
 | `--dry-run` | Build the wheel and sdist, then print what would happen — without touching remotes or committing. |
 | `--skip-appimage` | Skip the AppImage build for this release. |
 
@@ -46,11 +46,13 @@ artifacts.
    [AppImage artifact](#appimage-artifact-v4)). The AppImage step reuses the
    wheel just built (`--no-build`, issue #55), and `python-appimage` is
    version-pinned (issue #56).
-3. **Tag + Gitea release** — annotated tag at `HEAD`, pushed to `origin`; the
-   Gitea release is created via the REST API and all artifacts uploaded.
-4. **GitHub release** — the tag is pushed to the `github` remote directly (the
-   mirror would eventually sync it too, but pushing avoids the race), then
-   `gh release create` attaches the same artifacts with the same title and body.
+3. **Promote branches** — push `dev` to Gitea, open a `dev` → `main` PR, and
+   merge it with a merge commit. The script must be run from `dev`; the release
+   tag targets the resulting `main` merge commit.
+4. **Tag + Gitea release** — create and push the annotated tag, create the
+   Gitea release via the REST API, and upload all artifacts.
+5. **GitHub release** — push `dev`, `main`, and the tag to GitHub, then create
+   the GitHub release with the same artifacts, title, and body.
 
 The `.gitea/workflows/appimage.yml` tag workflow builds the AppImage and runs
 `pb gui --self-test` under Xvfb with AppImage extraction mode enabled. It is a
@@ -77,8 +79,8 @@ headless server/health smoke test; it does not verify a real desktop window.
   wheel's metadata can never disagree with its tag.
 - `--dry-run` exercises the full path (including artifact build and note
   generation) with no writes.
-- The script tags `HEAD` — if your working branch has moved past what you want
-  to ship, checkout or merge first.
+- The script must run from `dev`. It promotes `dev` to `main` through a Gitea
+  PR merged with a merge commit, then tags the resulting `main` tip.
 
 ## AppImage artifact (v4)
 
